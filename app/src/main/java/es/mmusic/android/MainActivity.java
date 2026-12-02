@@ -48,6 +48,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
 import androidx.media3.session.MediaController;
+import androidx.media3.session.SessionResult;
 import androidx.media3.session.SessionToken;
 
 import com.google.common.util.concurrent.ListenableFuture;
@@ -466,6 +467,14 @@ public final class MainActivity extends Activity {
                 open(item);
             }
         });
+        if (!playable.isEmpty()) {
+            list.setOnItemLongClickListener((parent, view, position, id) -> {
+                Navidrome.Item item = rows.getItem(position);
+                if (item.kind != Navidrome.Kind.SONG) return false;
+                showTrackOptions(item);
+                return true;
+            });
+        }
         rootBody.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         if (destination.section == Section.ALBUMS) addAlbumPagination();
     }
@@ -598,6 +607,45 @@ public final class MainActivity extends Activity {
         ArrayList<Navidrome.Item> tracks = new ArrayList<>();
         for (Navidrome.Item item : items) if (item.kind == Navidrome.Kind.SONG) tracks.add(item);
         return tracks;
+    }
+
+    private void showTrackOptions(Navidrome.Item item) {
+        new AlertDialog.Builder(this).setTitle(item.name)
+                .setItems(new String[] {"Reproducir a continuación", "Añadir al final"}, (dialog, option) ->
+                        addToQueue(item, option == 0))
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void addToQueue(Navidrome.Item item, boolean next) {
+        Navidrome account = api;
+        Runnable action = () -> {
+            if (api != account) return;
+            ListenableFuture<SessionResult> result = controller.sendCustomCommand(
+                    QueueCommand.INSERT, QueueCommand.insert(account, item, next));
+            result.addListener(() -> {
+                if (!started || isDestroyed() || api != account) return;
+                try {
+                    if (result.get().resultCode == SessionResult.RESULT_SUCCESS) {
+                        toast(next ? "Añadida como siguiente pista" : "Añadida al final de la cola");
+                        return;
+                    }
+                } catch (Exception ignored) {
+                    // Report the same error if the session returns an error or disconnects.
+                }
+                toast("No se pudo añadir la canción a la cola.");
+            }, command -> main.post(command));
+        };
+        if (controller != null) {
+            action.run();
+        } else {
+            Runnable previous = pendingPlayback;
+            pendingPlayback = () -> {
+                if (previous != null) previous.run();
+                action.run();
+            };
+            connectPlayer();
+        }
     }
 
     private void play(List<Navidrome.Item> tracks, int index, boolean random) {
@@ -1064,7 +1112,23 @@ public final class MainActivity extends Activity {
             queueRows = null;
         });
         queueDialog.show();
-        queueDialog.getListView().setSelection(adapter.currentRow);
+        ListView queueList = queueDialog.getListView();
+        queueList.setSelection(adapter.currentRow);
+        queueList.setOnItemLongClickListener((parent, view, position, id) -> {
+            int index = adapter.mediaIndex(position);
+            MediaItem item = adapter.getItem(position);
+            new AlertDialog.Builder(this).setTitle(item.mediaMetadata.title)
+                    .setItems(new String[] {"Quitar de la cola"}, (dialog, option) -> {
+                        if (controller == player && index < player.getMediaItemCount()
+                                && item.equals(player.getMediaItemAt(index))) {
+                            player.removeMediaItem(index);
+                            if (player.getMediaItemCount() == 0 && queueDialog != null) queueDialog.dismiss();
+                        }
+                    })
+                    .setNegativeButton("Cancelar", null)
+                    .show();
+            return true;
+        });
     }
 
     private final class QueueRows extends BaseAdapter {

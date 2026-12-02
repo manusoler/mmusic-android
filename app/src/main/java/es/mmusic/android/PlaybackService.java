@@ -3,6 +3,7 @@ package es.mmusic.android;
 import android.app.PendingIntent;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -24,9 +25,12 @@ import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
+import androidx.media3.session.SessionCommand;
+import androidx.media3.session.SessionResult;
 
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.SettableFuture;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -49,9 +53,11 @@ public final class PlaybackService extends MediaSessionService implements Player
     private final ExecutorService reports = Executors.newSingleThreadExecutor();
     private final Runnable reportThreshold = this::checkReport;
     private final Runnable checkpoint = this::checkpoint;
+    private final Runnable persistPlaylist = this::persistPlaylist;
+    private final SettableFuture<Void> queueRestored = SettableFuture.create();
     private QueueStore queueStore;
     private String queueRevision;
-    private boolean restoring, restoreAllowed = true, destroyed;
+    private boolean restoring, restoreAllowed = true, destroyed, playlistDirty;
     private QueueStore.Cursor lastCursor;
     private ExoPlayer player;
     private MediaSession session;
@@ -92,6 +98,30 @@ public final class PlaybackService extends MediaSessionService implements Player
         session = new MediaSession.Builder(this, player)
                 .setSessionActivity(open)
                 .setCallback(new MediaSession.Callback() {
+                    @Override public MediaSession.ConnectionResult onConnect(
+                            MediaSession session, MediaSession.ControllerInfo controller) {
+                        if (!getPackageName().equals(controller.getPackageName())) {
+                            return MediaSession.Callback.super.onConnect(session, controller);
+                        }
+                        return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                                .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                                        .buildUpon().add(QueueCommand.INSERT).build())
+                                .build();
+                    }
+
+                    @Override public ListenableFuture<SessionResult> onCustomCommand(
+                            MediaSession session, MediaSession.ControllerInfo controller, SessionCommand command,
+                            Bundle args) {
+                        if (!QueueCommand.INSERT.equals(command)) {
+                            return MediaSession.Callback.super.onCustomCommand(session, controller, command, args);
+                        }
+                        if (!getPackageName().equals(controller.getPackageName())) {
+                            return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED));
+                        }
+                        return Futures.transform(Futures.nonCancellationPropagating(queueRestored),
+                                ignored -> insertTrack(args), runnable -> handler.post(runnable));
+                    }
+
                     @Override public ListenableFuture<List<MediaItem>> onAddMediaItems(
                             MediaSession session, MediaSession.ControllerInfo controller, List<MediaItem> items) {
                         if (!getPackageName().equals(controller.getPackageName())) {
@@ -108,6 +138,28 @@ public final class PlaybackService extends MediaSessionService implements Player
                     }
                 }).build();
         restoreQueue();
+    }
+
+    private SessionResult insertTrack(Bundle args) {
+        String account = args.getString("account");
+        String id = args.getString("id");
+        MediaItem current = player.getCurrentMediaItem();
+        Uri currentUri = current == null ? null : current.requestMetadata.mediaUri;
+        if (id == null || id.isEmpty() || account == null
+                || (currentUri != null && !account.equals(currentUri.getAuthority()))) {
+            return new SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE);
+        }
+        MediaItem track = MusicTrack.resolve(MusicTrack.item(account, id, args.getString("title", ""),
+                args.getString("artist", ""), args.getString("album", "")));
+        int count = player.getMediaItemCount();
+        int after = args.getBoolean("next") && count > 0 ? player.getCurrentMediaItemIndex() : C.INDEX_UNSET;
+        int insertion = after == C.INDEX_UNSET ? count : after + 1;
+        int[] order = player.getShuffleModeEnabled()
+                ? QueueOrder.insert(MusicTrack.shuffledIndices(player.getCurrentTimeline()), insertion, after) : null;
+        if (count == 0) player.setPlayWhenReady(false);
+        player.addMediaItem(insertion, track);
+        if (order != null) player.setShuffleOrder(new ShuffleOrder.DefaultShuffleOrder(order, System.nanoTime()));
+        return new SessionResult(SessionResult.RESULT_SUCCESS);
     }
 
     private final class StreamResolver implements ResolvingDataSource.Resolver {
@@ -168,7 +220,9 @@ public final class PlaybackService extends MediaSessionService implements Player
     @Override public void onTimelineChanged(Timeline timeline, int reason) {
         if (!restoring && reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
             restoreAllowed = false;
-            saveQueue(timeline);
+            playlistDirty = true;
+            handler.removeCallbacks(persistPlaylist);
+            handler.post(persistPlaylist);
         }
     }
 
@@ -192,19 +246,21 @@ public final class PlaybackService extends MediaSessionService implements Player
             try {
                 String connectionRevision = store.revision();
                 Navidrome account = store.load();
-                if (account == null) return;
-                QueueStore.Queue saved = queueStore.load(account.identity);
-                if (saved == null) return;
-                ArrayList<MediaItem> items = new ArrayList<>(saved.tracks().size());
-                for (QueueStore.Track track : saved.tracks()) {
-                    items.add(MusicTrack.resolve(MusicTrack.item(account.identity, track.id(),
-                            track.title(), track.artist(), track.album())));
+                QueueStore.Queue saved = account == null ? null : queueStore.load(account.identity);
+                if (saved != null) {
+                    ArrayList<MediaItem> items = new ArrayList<>(saved.tracks().size());
+                    for (QueueStore.Track track : saved.tracks()) {
+                        items.add(MusicTrack.resolve(MusicTrack.item(account.identity, track.id(),
+                                track.title(), track.artist(), track.album())));
+                    }
+                    handler.post(() -> {
+                        if (Objects.equals(connectionRevision, store.revision())) restoreQueue(saved, items);
+                    });
                 }
-                handler.post(() -> {
-                    if (Objects.equals(connectionRevision, store.revision())) restoreQueue(saved, items);
-                });
             } catch (Exception ignored) {
                 // Older or damaged snapshots do not affect playback.
+            } finally {
+                handler.post(() -> queueRestored.set(null));
             }
         });
     }
@@ -231,6 +287,13 @@ public final class PlaybackService extends MediaSessionService implements Player
         }
     }
 
+    private void persistPlaylist() {
+        if (!playlistDirty) return;
+        playlistDirty = false;
+        saveQueue(player.getCurrentTimeline());
+        checkpoint();
+    }
+
     private void saveQueue(Timeline timeline) {
         if (timeline.isEmpty()) {
             queueRevision = null;
@@ -250,11 +313,8 @@ public final class PlaybackService extends MediaSessionService implements Player
         if (uri == null || uri.getAuthority() == null) return;
         String account = uri.getAuthority();
         queueRevision = UUID.randomUUID().toString();
-        int index = player.getCurrentMediaItemIndex();
-        // Media3 can emit the playlist event before the track transition listener.
-        long position = Math.max(0, player.getCurrentPosition());
-        QueueStore.Cursor initial = new QueueStore.Cursor(queueRevision, index, position,
-                player.getShuffleModeEnabled(), false, 0, System.currentTimeMillis(), false);
+        saveElapsed();
+        QueueStore.Cursor initial = playbackCursor();
         lastCursor = initial;
         SNAPSHOTS.execute(() -> {
             int size = timeline.getWindowCount();
@@ -273,11 +333,9 @@ public final class PlaybackService extends MediaSessionService implements Player
 
     private void checkpoint() {
         handler.removeCallbacks(checkpoint);
-        if (restoring || queueRevision == null || player.getCurrentMediaItem() == null) return;
+        if (restoring || playlistDirty || queueRevision == null || player.getCurrentMediaItem() == null) return;
         saveElapsed();
-        QueueStore.Cursor cursor = new QueueStore.Cursor(queueRevision, player.getCurrentMediaItemIndex(),
-                Math.max(0, player.getCurrentPosition()), player.getShuffleModeEnabled(),
-                player.getPlaybackState() == Player.STATE_ENDED, accumulated, startedAt, reported);
+        QueueStore.Cursor cursor = playbackCursor();
         if (!cursor.equals(lastCursor)) {
             lastCursor = cursor;
             SNAPSHOTS.execute(() -> {
@@ -289,6 +347,12 @@ public final class PlaybackService extends MediaSessionService implements Player
             });
         }
         if (player.isPlaying()) handler.postDelayed(checkpoint, CHECKPOINT_MS);
+    }
+
+    private QueueStore.Cursor playbackCursor() {
+        return new QueueStore.Cursor(queueRevision, player.getCurrentMediaItemIndex(),
+                Math.max(0, player.getCurrentPosition()), player.getShuffleModeEnabled(),
+                player.getPlaybackState() == Player.STATE_ENDED, accumulated, startedAt, reported);
     }
 
     private void saveElapsed() {
@@ -344,6 +408,8 @@ public final class PlaybackService extends MediaSessionService implements Player
 
     @Override public void onDestroy() {
         destroyed = true;
+        queueRestored.cancel(false);
+        persistPlaylist();
         checkpoint();
         handler.removeCallbacksAndMessages(null);
         player.removeListener(this);
