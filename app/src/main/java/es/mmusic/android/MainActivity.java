@@ -125,6 +125,8 @@ public final class MainActivity extends Activity {
     private final ThreadPoolExecutor catalog = new ThreadPoolExecutor(
             2, 2, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
     private final ExecutorService changes = Executors.newSingleThreadExecutor();
+    private final ThreadPoolExecutor disconnects = new ThreadPoolExecutor(
+            2, 2, 15, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
     private CatalogMemory memory;
     private AlbumArtwork artwork;
     private CatalogCache pages;
@@ -148,6 +150,7 @@ public final class MainActivity extends Activity {
     private Navidrome api;
     private Destination destination;
     private Future<?> loadTask;
+    private RequestCancellation loadCancellation;
     private int loadGeneration;
     private boolean started, setup, connecting, expanded, dragging, reloadOnStart, pageLoadFailed;
     private boolean gridAlbums, nearListEnd, searchScheduled;
@@ -193,6 +196,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         catalog.allowCoreThreadTimeOut(true);
+        disconnects.allowCoreThreadTimeOut(true);
         Object retained = getLastNonConfigurationInstance();
         memory = retained instanceof CatalogMemory savedMemory ? savedMemory
                 : new CatalogMemory(new CatalogCache(), new LruCache<>(12), new AlbumArtwork.Cache(),
@@ -363,6 +367,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         cancelLoad();
         catalog.shutdownNow();
+        disconnects.shutdown();
         artwork.close(isChangingConfigurations());
         changes.shutdown();
         main.removeCallbacksAndMessages(null);
@@ -488,6 +493,10 @@ public final class MainActivity extends Activity {
         main.removeCallbacks(delayedSearch);
         searchScheduled = false;
         ++loadGeneration;
+        if (loadCancellation != null) {
+            loadCancellation.cancel();
+            loadCancellation = null;
+        }
         if (loadTask != null) {
             loadTask.cancel(true);
             if (loadTask instanceof Runnable pending) catalog.remove(pending);
@@ -499,7 +508,8 @@ public final class MainActivity extends Activity {
         cancelLoad();
         int generation = loadGeneration;
         Destination target = destination;
-        Navidrome account = api;
+        loadCancellation = new RequestCancellation(disconnects);
+        Navidrome account = api.cancellable(loadCancellation);
         int offset = append ? ((CatalogItems) page.items).nextOffset() : 0;
         loadTask = catalog.submit(() -> {
             try {
@@ -507,6 +517,7 @@ public final class MainActivity extends Activity {
                 main.post(() -> {
                     if (loadGeneration != generation || isDestroyed()) return;
                     loadTask = null;
+                    loadCancellation = null;
                     Page loaded = applyCatalogPage(target, result, append);
                     pages.put(target, loaded);
                     if (append) {
@@ -523,6 +534,7 @@ public final class MainActivity extends Activity {
                 main.post(() -> {
                     if (loadGeneration != generation || isDestroyed()) return;
                     loadTask = null;
+                    loadCancellation = null;
                     if (append) {
                         pageLoadFailed = true;
                         updateMore();

@@ -17,6 +17,7 @@ if [ -n "${JAVA_HOME:-}" ]; then
 fi
 
 "$javac" --release 17 -encoding UTF-8 -Xlint:all -d "$classes" \
+    "$sources/RequestCancellation.java" \
     "$sources/Navidrome.java" \
     "$sources/ArtworkDownload.java" \
     "$sources/CatalogItems.java" \
@@ -25,6 +26,6 @@ fi
     "$tests"/*.java
 
 # The HTTP suites install JVM-global URL handlers, so use a separate process for each suite.
-for suite in Api Artwork Catalog Queue QueueOrder; do
+for suite in Api Artwork Cancellation Catalog Queue QueueOrder; do
     "$java" -cp "$classes" "es.mmusic.android.MMusic${suite}Smoke"
 done

@@ -36,6 +36,7 @@ final class Navidrome {
     final String user;
     final String identity;
     private final String password;
+    private final RequestCancellation cancellation;
 
     enum Kind { ALBUM, ARTIST, SONG, PLAYLIST }
 
@@ -107,10 +108,23 @@ final class Navidrome {
         this.server = normalize(server);
         this.user = user.trim();
         this.password = password;
+        cancellation = null;
         if (this.user.isEmpty() || password.isEmpty()) {
             throw new IllegalArgumentException("Introduce el usuario y la contraseña.");
         }
         identity = digest("SHA-256", this.server + "\n" + this.user);
+    }
+
+    private Navidrome(Navidrome account, RequestCancellation cancellation) {
+        server = account.server;
+        user = account.user;
+        identity = account.identity;
+        password = account.password;
+        this.cancellation = cancellation;
+    }
+
+    Navidrome cancellable(RequestCancellation scope) {
+        return new Navidrome(this, scope);
     }
 
     private static String normalize(String input) {
@@ -244,10 +258,13 @@ final class Navidrome {
     }
 
     private Result request(String method, String section, String... pairs) throws IOException {
-        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+        checkRequest();
         HttpURLConnection connection = connect(endpoint(method, true, pairs));
         try {
+            if (cancellation != null) cancellation.attach(connection);
+            checkRequest();
             int status = connection.getResponseCode();
+            checkRequest();
             if (status < 200 || status >= 300) {
                 if (status >= 300 && status < 400) {
                     throw new ApiException("El servidor redirige la petición. Usa su URL final.");
@@ -255,11 +272,19 @@ final class Navidrome {
                 throw new ApiException("El servidor respondió con HTTP " + status + ".");
             }
             try (InputStream input = connection.getInputStream()) {
-                return parse(input, section);
+                Result result = parse(input, section);
+                checkRequest();
+                return result;
             }
         } finally {
+            if (cancellation != null) cancellation.release(connection);
             connection.disconnect();
         }
+    }
+
+    private void checkRequest() throws InterruptedIOException {
+        if (cancellation != null) cancellation.check();
+        else if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
     }
 
     static Result parse(InputStream input, String section) throws IOException {
