@@ -13,6 +13,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -155,6 +156,7 @@ public final class MainActivity extends Activity {
     private final Runnable delayedSearch = this::runSearch;
     private Page page;
     private LinearLayout root, playerPanel;
+    private AlbumArtwork.CoverView playerCover;
     private TextView playerTitle, playerSubtitle, playToggle, playerPrevious, playerNext, shuffleToggle, time;
     private LinearLayout seekPanel;
     private SeekBar seek;
@@ -848,7 +850,7 @@ public final class MainActivity extends Activity {
         Runnable action = () -> {
             ArrayList<MediaItem> queue = new ArrayList<>(tracks.size());
             for (Navidrome.Item song : tracks) {
-                queue.add(MusicTrack.item(api.identity, song.id, song.name, song.artist, song.album));
+                queue.add(MusicTrack.item(api.identity, song.id, song.name, song.artist, song.album, song.cover));
             }
             controller.setShuffleModeEnabled(random);
             if (random) controller.setMediaItems(queue, true);
@@ -1306,22 +1308,28 @@ public final class MainActivity extends Activity {
     private void makePlayer() {
         playerPanel = column();
         playerPanel.setBackground(round(SURFACE, 16));
-        playerPanel.setPadding(dp(10), dp(5), dp(5), dp(5));
+        playerPanel.setPadding(dp(7), dp(5), dp(4), dp(5));
         LinearLayout mini = line();
-        LinearLayout metadata = column();
-        metadata.setGravity(Gravity.CENTER_VERTICAL);
-        metadata.setPadding(dp(4), 0, dp(4), 0);
-        metadata.setBackground(touch(SURFACE, 10));
-        metadata.setOnClickListener(v -> {
+        LinearLayout track = line();
+        track.setBackground(touch(SURFACE, 10));
+        track.setFocusable(true);
+        track.setOnClickListener(v -> {
             expanded = !expanded;
             updatePlayer();
         });
+        playerCover = artwork.new CoverView(this, ACCENT);
+        playerCover.setBackground(round(BACKGROUND, 9));
+        track.addView(playerCover, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        LinearLayout metadata = column();
+        metadata.setGravity(Gravity.CENTER_VERTICAL);
+        metadata.setPadding(dp(8), 0, dp(2), 0);
         playerTitle = oneLine("", 15, TEXT);
         playerTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         playerSubtitle = oneLine("", 12, MUTED);
         metadata.addView(playerTitle);
         metadata.addView(playerSubtitle);
-        mini.addView(metadata, new LinearLayout.LayoutParams(0, dp(50), 1));
+        track.addView(metadata, new LinearLayout.LayoutParams(0, dp(50), 1));
+        mini.addView(track, new LinearLayout.LayoutParams(0, dp(50), 1));
         playerPrevious = control("‹", "Canción anterior", () -> {
             if (controller != null) controller.seekToPrevious();
         });
@@ -1397,13 +1405,21 @@ public final class MainActivity extends Activity {
     private void updatePlayer() {
         main.removeCallbacks(progress);
         if (playerPanel == null) return;
-        boolean hasTrack = controller != null && controller.getCurrentMediaItem() != null;
-        playerPanel.setVisibility(hasTrack ? View.VISIBLE : View.GONE);
-        if (!hasTrack) return;
+        MediaItem current = controller == null ? null : controller.getCurrentMediaItem();
+        playerPanel.setVisibility(current != null ? View.VISIBLE : View.GONE);
+        if (current == null) {
+            playerCover.bind(api, "", dp(42));
+            return;
+        }
+        Uri itemUri = current.requestMetadata.mediaUri;
+        String cover = itemUri != null && api.identity.equals(itemUri.getAuthority()) ? MusicTrack.artworkId(itemUri) : "";
+        playerCover.bind(api, cover, dp(42));
         MediaMetadata metadata = controller.getMediaMetadata();
-        playerTitle.setText(metadata.title);
-        playerSubtitle.setText(controller.getPlaybackState() == Player.STATE_BUFFERING ? "Cargando audio…"
-                : controller.getPlayerError() != null ? "Error de reproducción" : metadata.artist);
+        CharSequence subtitle = controller.getPlaybackState() == Player.STATE_BUFFERING ? "Cargando audio…"
+                : controller.getPlayerError() != null ? "Error de reproducción"
+                : TextUtils.isEmpty(metadata.artist) ? metadata.albumTitle : metadata.artist;
+        if (!TextUtils.equals(playerTitle.getText(), metadata.title)) playerTitle.setText(metadata.title);
+        if (!TextUtils.equals(playerSubtitle.getText(), subtitle)) playerSubtitle.setText(subtitle);
         boolean pause = controller.getPlayWhenReady() && controller.getPlayerError() == null
                 && controller.getPlaybackState() != Player.STATE_ENDED;
         playToggle.setText(pause ? "❚❚" : "▶");

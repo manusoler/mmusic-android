@@ -13,12 +13,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class QueueStore {
-    private static final int FORMAT = 1;
+    private static final int QUEUE_FORMAT = 2;
+    private static final int CURSOR_FORMAT = 1;
     private static final int MAX_TRACKS = 100_000;
     private final Path queueFile;
     private final Path cursorFile;
 
-    record Track(String id, String title, String artist, String album) {}
+    record Track(String id, String title, String artist, String album, String cover) {}
 
     record Cursor(String revision, int index, long position, boolean shuffled, boolean ended,
                   long listened, long startedAt, boolean reported) {}
@@ -32,7 +33,8 @@ final class QueueStore {
 
     Queue load(String account) throws IOException {
         try (DataInputStream input = input(queueFile)) {
-            if (input.readInt() != FORMAT || !account.equals(input.readUTF())) return null;
+            int format = input.readInt();
+            if ((format != 1 && format != QUEUE_FORMAT) || !account.equals(input.readUTF())) return null;
             Cursor initial = readCursor(input);
             int size = input.readInt();
             if (size <= 0 || size > MAX_TRACKS) throw new IOException("Invalid queue size");
@@ -40,7 +42,8 @@ final class QueueStore {
             for (int i = 0; i < size; i++) {
                 String id = input.readUTF();
                 if (id.isEmpty()) throw new IOException("Invalid track");
-                tracks.add(new Track(id, input.readUTF(), input.readUTF(), input.readUTF()));
+                tracks.add(new Track(id, input.readUTF(), input.readUTF(), input.readUTF(),
+                        format >= 2 ? input.readUTF() : ""));
             }
             int[] shuffleOrder = new int[size];
             boolean[] seen = new boolean[size];
@@ -61,7 +64,7 @@ final class QueueStore {
 
     private Cursor loadCursor() {
         try (DataInputStream input = input(cursorFile)) {
-            return input.readInt() == FORMAT ? readCursor(input) : null;
+            return input.readInt() == CURSOR_FORMAT ? readCursor(input) : null;
         } catch (IOException ignored) {
             return null;
         }
@@ -74,7 +77,7 @@ final class QueueStore {
             return;
         }
         write(queueFile, output -> {
-            output.writeInt(FORMAT);
+            output.writeInt(QUEUE_FORMAT);
             output.writeUTF(queue.account);
             writeCursor(output, queue.cursor);
             output.writeInt(size);
@@ -83,6 +86,7 @@ final class QueueStore {
                 output.writeUTF(track.title);
                 output.writeUTF(track.artist);
                 output.writeUTF(track.album);
+                output.writeUTF(track.cover);
             }
             for (int index : queue.shuffleOrder) output.writeInt(index);
         });
@@ -90,7 +94,7 @@ final class QueueStore {
 
     void saveCursor(Cursor cursor) throws IOException {
         write(cursorFile, output -> {
-            output.writeInt(FORMAT);
+            output.writeInt(CURSOR_FORMAT);
             writeCursor(output, cursor);
         });
     }

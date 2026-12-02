@@ -8,13 +8,16 @@ import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
 
 final class MusicTrack {
+    private static final String COVER_PARAMETER = "cover";
+
     private MusicTrack() {}
 
-    static MediaItem item(String account, String id, String title, String artist, String album) {
-        Uri track = new Uri.Builder().scheme("mmusic").authority(account).appendPath(id).build();
+    static MediaItem item(String account, String id, String title, String artist, String album, String cover) {
+        Uri.Builder track = new Uri.Builder().scheme("mmusic").authority(account).appendPath(id);
+        if (!cover.isEmpty()) track.appendQueryParameter(COVER_PARAMETER, cover);
         MediaMetadata metadata = new MediaMetadata.Builder()
                 .setTitle(title).setArtist(artist).setAlbumTitle(album).build();
-        MediaItem.RequestMetadata request = new MediaItem.RequestMetadata.Builder().setMediaUri(track).build();
+        MediaItem.RequestMetadata request = new MediaItem.RequestMetadata.Builder().setMediaUri(track.build()).build();
         return new MediaItem.Builder().setMediaId(id).setMediaMetadata(metadata)
                 .setRequestMetadata(request).build();
     }
@@ -29,7 +32,13 @@ final class MusicTrack {
 
     static QueueStore.Track describe(MediaItem item) {
         MediaMetadata metadata = item.mediaMetadata;
-        return new QueueStore.Track(item.mediaId, text(metadata.title), text(metadata.artist), text(metadata.albumTitle));
+        return new QueueStore.Track(item.mediaId, text(metadata.title), text(metadata.artist),
+                text(metadata.albumTitle), artworkId(item.requestMetadata.mediaUri));
+    }
+
+    static String artworkId(Uri track) {
+        if (track == null || !track.isHierarchical()) return "";
+        return text(track.getQueryParameter(COVER_PARAMETER));
     }
 
     static int[] shuffledIndices(Timeline timeline) {

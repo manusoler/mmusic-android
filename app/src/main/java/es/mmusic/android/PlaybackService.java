@@ -150,7 +150,7 @@ public final class PlaybackService extends MediaSessionService implements Player
             return new SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE);
         }
         MediaItem track = MusicTrack.resolve(MusicTrack.item(account, id, args.getString("title", ""),
-                args.getString("artist", ""), args.getString("album", "")));
+                args.getString("artist", ""), args.getString("album", ""), args.getString("cover", "")));
         int count = player.getMediaItemCount();
         int after = args.getBoolean("next") && count > 0 ? player.getCurrentMediaItemIndex() : C.INDEX_UNSET;
         int insertion = after == C.INDEX_UNSET ? count : after + 1;
@@ -251,7 +251,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                     ArrayList<MediaItem> items = new ArrayList<>(saved.tracks().size());
                     for (QueueStore.Track track : saved.tracks()) {
                         items.add(MusicTrack.resolve(MusicTrack.item(account.identity, track.id(),
-                                track.title(), track.artist(), track.album())));
+                                track.title(), track.artist(), track.album(), track.cover())));
                     }
                     handler.post(() -> {
                         if (Objects.equals(connectionRevision, store.revision())) restoreQueue(saved, items);

@@ -12,7 +12,6 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.FutureTask;
@@ -181,8 +180,9 @@ final class AlbumArtwork {
 
         void bind(Navidrome account, String id, int pixels) {
             int size = pixels <= 128 ? 128 : pixels <= 256 ? 256 : 384;
+            if (account == this.account
+                    && (key == null ? id.isEmpty() : key.size == size && key.id.equals(id))) return;
             Key next = id.isEmpty() ? null : new Key(account.identity, id, size);
-            if (Objects.equals(next, key) && account == this.account) return;
             cancel();
             this.account = account;
             key = next;

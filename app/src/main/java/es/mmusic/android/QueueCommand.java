@@ -16,6 +16,7 @@ final class QueueCommand {
         args.putString("title", track.name);
         args.putString("artist", track.artist);
         args.putString("album", track.album);
+        args.putString("cover", track.cover);
         args.putBoolean("next", next);
         return args;
     }
