@@ -5,8 +5,6 @@ import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.res.ColorStateList;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -49,7 +47,6 @@ import androidx.media3.session.SessionToken;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.IOException;
-import java.net.HttpURLConnection;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -84,12 +81,9 @@ public final class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService catalog = Executors.newFixedThreadPool(2);
     private final ExecutorService changes = Executors.newSingleThreadExecutor();
-    private final ExecutorService artwork = Executors.newSingleThreadExecutor();
+    private final AlbumArtwork artwork = new AlbumArtwork(main);
     private final android.util.LruCache<Destination, Page> pages = new android.util.LruCache<>(12_000) {
         @Override protected int sizeOf(Destination key, Page value) { return Math.max(1_000, value.items.size()); }
-    };
-    private final android.util.LruCache<String, Bitmap> covers = new android.util.LruCache<>(3 * 1024 * 1024) {
-        @Override protected int sizeOf(String key, Bitmap value) { return value.getAllocationByteCount(); }
     };
     private final android.util.LruCache<Destination, Scroll> positions = new android.util.LruCache<>(12);
     private final ArrayDeque<Destination> history = new ArrayDeque<>();
@@ -97,11 +91,10 @@ public final class MainActivity extends Activity {
     private ConnectionStore store;
     private Navidrome api;
     private Destination destination;
-    private Future<?> loadTask, artTask;
+    private Future<?> loadTask;
     private int loadGeneration;
     private boolean started, setup, connecting, expanded, dragging, reloadOnStart, pageLoadFailed;
     private Page page;
-    private Bitmap albumCover;
     private LinearLayout root, playerPanel;
     private TextView playerTitle, playerSubtitle, playToggle, playerPrevious, playerNext, shuffleToggle, time;
     private LinearLayout seekPanel;
@@ -167,6 +160,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         started = true;
+        artwork.setVisible(true);
         if (api != null) connectPlayer();
         if (reloadOnStart) {
             reloadOnStart = false;
@@ -176,6 +170,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         started = false;
+        artwork.setVisible(false);
         if (queueDialog != null) queueDialog.dismiss();
         main.removeCallbacks(progress);
         if (!setup && destination.section == Section.RANK && loadTask != null) {
@@ -192,12 +187,18 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         cancelLoad();
-        if (artTask != null) artTask.cancel(true);
         catalog.shutdownNow();
-        artwork.shutdownNow();
+        artwork.close();
         changes.shutdown();
         main.removeCallbacksAndMessages(null);
         super.onDestroy();
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            artwork.trim(level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND);
+        }
     }
 
     @Override public void onBackPressed() {
@@ -251,10 +252,8 @@ public final class MainActivity extends Activity {
         rememberScroll();
         cancelLoad();
         reloadOnStart = false;
-        if (artTask != null) artTask.cancel(true);
         setup = false;
         destination = target;
-        albumCover = null;
         Page cached = pages.get(target);
         if (cached != null && (allowCache || SystemClock.elapsedRealtime() - cached.loadedAt < CACHE_MS)) {
             showPage(cached);
@@ -459,13 +458,10 @@ public final class MainActivity extends Activity {
         LinearLayout metadata = line();
         metadata.setPadding(0, dp(8), 0, dp(8));
         if (item.kind == Navidrome.Kind.ALBUM) {
-            ImageView image = new ImageView(this);
-            image.setImageResource(es.mmusic.android.R.drawable.ic_music);
-            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            image.setBackground(round(SURFACE, 12));
-            image.setClipToOutline(true);
-            metadata.addView(image, new LinearLayout.LayoutParams(dp(72), dp(72)));
-            if (!item.cover.isEmpty()) showCover(item.cover, image);
+            AlbumArtwork.CoverView image = artwork.new CoverView(this, ACCENT);
+            image.setBackground(round(SURFACE, 15));
+            metadata.addView(image, new LinearLayout.LayoutParams(dp(96), dp(96)));
+            image.bind(api, item.cover, dp(96));
         }
         LinearLayout text = column();
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
@@ -478,47 +474,6 @@ public final class MainActivity extends Activity {
         text.addView(label(info, 14, MUTED));
         metadata.addView(text, params);
         rootBody.addView(metadata);
-    }
-
-    private void showCover(String id, ImageView image) {
-        if (albumCover == null) albumCover = covers.get(id);
-        if (albumCover != null) {
-            image.setImageBitmap(albumCover);
-            return;
-        }
-        Navidrome account = api;
-        int generation = loadGeneration;
-        int size = Math.min(256, dp(72));
-        if (artTask != null) artTask.cancel(true);
-        artTask = artwork.submit(() -> {
-            try {
-                HttpURLConnection connection = Navidrome.connect(account.cover(id, size));
-                Bitmap bitmap;
-                try (java.io.BufferedInputStream input = new java.io.BufferedInputStream(connection.getInputStream())) {
-                    BitmapFactory.Options options = new BitmapFactory.Options();
-                    input.mark(128 * 1024);
-                    options.inJustDecodeBounds = true;
-                    BitmapFactory.decodeStream(input, null, options);
-                    input.reset();
-                    options.inJustDecodeBounds = false;
-                    options.inSampleSize = 1;
-                    int edge = Math.max(options.outWidth, options.outHeight);
-                    while (edge / options.inSampleSize > size * 2) options.inSampleSize *= 2;
-                    bitmap = BitmapFactory.decodeStream(input, null, options);
-                } finally {
-                    connection.disconnect();
-                }
-                if (bitmap == null || Thread.currentThread().isInterrupted()) return;
-                main.post(() -> {
-                    if (isDestroyed() || setup || api != account || loadGeneration != generation) return;
-                    albumCover = bitmap;
-                    covers.put(id, bitmap);
-                    image.setImageBitmap(bitmap);
-                });
-            } catch (IOException ignored) {
-                // The album remains playable with the default artwork.
-            }
-        });
     }
 
     private void changeFavorite(Navidrome.Item item) {
@@ -838,7 +793,7 @@ public final class MainActivity extends Activity {
                 api = account;
                 pages.evictAll();
                 positions.evictAll();
-                covers.evictAll();
+                artwork.clear();
                 changingFavorites.clear();
                 select(Section.ALBUMS);
             });
@@ -1122,6 +1077,7 @@ public final class MainActivity extends Activity {
 
     private final class Row extends LinearLayout {
         final TextView tag, title, caption, trailing, favorite;
+        final AlbumArtwork.CoverView cover;
         Navidrome.Item item;
 
         Row() {
@@ -1133,7 +1089,11 @@ public final class MainActivity extends Activity {
             tag = oneLine("", 18, ACCENT);
             tag.setGravity(Gravity.CENTER);
             tag.setBackground(round(SURFACE, 10));
-            addView(tag, new LayoutParams(dp(42), dp(42)));
+            addView(tag, new LayoutParams(dp(48), dp(48)));
+            cover = artwork.new CoverView(MainActivity.this, ACCENT);
+            cover.setBackground(round(SURFACE, 10));
+            cover.setVisibility(View.GONE);
+            addView(cover, new LayoutParams(dp(48), dp(48)));
             LinearLayout labels = column();
             labels.setPadding(dp(11), 0, dp(2), 0);
             title = oneLine("", 16, TEXT);
@@ -1153,6 +1113,10 @@ public final class MainActivity extends Activity {
             item = data;
             title.setText(data.name);
             boolean song = data.kind == Navidrome.Kind.SONG;
+            boolean hasCover = data.kind == Navidrome.Kind.ALBUM;
+            cover.bind(api, hasCover ? data.cover : "", dp(48));
+            cover.setVisibility(hasCover ? View.VISIBLE : View.GONE);
+            tag.setVisibility(hasCover ? View.GONE : View.VISIBLE);
             if (song) {
                 boolean album = destination.section == Section.ALBUM;
                 tag.setText(album && data.track > 0 ? String.valueOf(data.track) : "♪");
