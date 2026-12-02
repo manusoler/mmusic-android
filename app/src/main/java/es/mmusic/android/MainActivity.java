@@ -296,8 +296,9 @@ public final class MainActivity extends Activity {
         try {
             Section section = Section.valueOf(entry.getString("section", ""));
             SearchFilter filter = SearchFilter.valueOf(entry.getString("filter", SearchFilter.ALL.name()));
-            Destination restored = new Destination(section, entry.getString("id", ""),
-                    entry.getString("label", section.label), filter);
+            String id = entry.getString("id", "");
+            Destination restored = section == Section.ALBUMS ? albumDestination(Navidrome.AlbumOrder.read(id))
+                    : new Destination(section, id, entry.getString("label", section.label), filter);
             if (entry.containsKey("row")) {
                 positions.put(new ScrollKey(restored, section == Section.ALBUMS && gridAlbums),
                         new Scroll(entry.getInt("row"), entry.getInt("top")));
@@ -406,7 +407,14 @@ public final class MainActivity extends Activity {
 
     private void select(Section section) {
         history.clear();
-        navigate(new Destination(section, "", section.label), false);
+        Destination target = section == Section.ALBUMS
+                ? albumDestination(Navidrome.AlbumOrder.read(libraryPreferences.getString("album_order", null)))
+                : new Destination(section, "", section.label);
+        navigate(target, false);
+    }
+
+    private static Destination albumDestination(Navidrome.AlbumOrder order) {
+        return new Destination(Section.ALBUMS, order.name(), Section.ALBUMS.label);
     }
 
     private void open(Navidrome.Item item) {
@@ -519,7 +527,7 @@ public final class MainActivity extends Activity {
         int offset = previous == null ? 0 : previous.items.size();
         switch (target.section) {
             case ALBUMS -> {
-                data = account.albums(offset);
+                data = account.albums(Navidrome.AlbumOrder.read(target.id), offset);
                 more = data.size() == Navidrome.ALBUM_PAGE;
             }
             case ARTISTS -> data = account.artists();
@@ -585,6 +593,10 @@ public final class MainActivity extends Activity {
             String empty = switch (destination.section) {
                 case SEARCH -> destination.id.isEmpty() ? "Busca un artista, un álbum o una canción."
                         : "No hay resultados para esta búsqueda.";
+                case ALBUMS -> switch (Navidrome.AlbumOrder.read(destination.id)) {
+                    case RECENT, FREQUENT -> "Todavía no hay álbumes en tu historial de Navidrome.";
+                    default -> "Aquí todavía no hay álbumes.";
+                };
                 case FAVORITES -> "Pulsa el corazón de una canción para añadirla a tus favoritas.";
                 case RANK -> "El servidor todavía no registra reproducciones de canciones.";
                 default -> "Aquí todavía no hay música.";
@@ -859,17 +871,8 @@ public final class MainActivity extends Activity {
         heading.setMaxLines(2);
         heading.setEllipsize(TextUtils.TruncateAt.END);
         heading.setPadding(0, dp(8), 0, dp(10));
-        if (destination.section == Section.ALBUMS && page != null && !page.items.isEmpty()) {
-            LinearLayout libraryHeading = line();
-            libraryHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-            String action = gridAlbums ? "Lista" : "Cuadrícula";
-            TextView layout = button(action, false, this::changeAlbumLayout);
-            layout.setContentDescription(gridAlbums ? "Ver álbumes en lista" : "Ver álbumes en cuadrícula");
-            libraryHeading.addView(layout, new LinearLayout.LayoutParams(-2, dp(44)));
-            rootBody.addView(libraryHeading);
-        } else {
-            rootBody.addView(heading);
-        }
+        rootBody.addView(heading);
+        if (destination.section == Section.ALBUMS) addLibraryControls();
 
         if (destination.section == Section.SEARCH) {
             addSearchField();
@@ -881,6 +884,45 @@ public final class MainActivity extends Activity {
         makePlayer();
         addNavigation();
         updatePlayer();
+    }
+
+    private void addLibraryControls() {
+        LinearLayout filters = line();
+        Navidrome.AlbumOrder selected = Navidrome.AlbumOrder.read(destination.id);
+        TextView order = button(selected.label + "  ▾", false, () -> showAlbumOrders(selected));
+        order.setContentDescription("Orden de álbumes. " + selected.label);
+        order.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        order.setSingleLine(true);
+        order.setEllipsize(TextUtils.TruncateAt.END);
+        filters.addView(order, new LinearLayout.LayoutParams(0, dp(44), 1));
+
+        if (page != null && !page.items.isEmpty()) {
+            TextView layout = button(gridAlbums ? "Lista" : "Cuadrícula", false, this::changeAlbumLayout);
+            layout.setContentDescription(gridAlbums ? "Ver álbumes en lista" : "Ver álbumes en cuadrícula");
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-2, dp(44));
+            placement.leftMargin = dp(8);
+            filters.addView(layout, placement);
+        }
+        rootBody.addView(filters);
+    }
+
+    private void showAlbumOrders(Navidrome.AlbumOrder selected) {
+        Navidrome.AlbumOrder[] orders = Navidrome.AlbumOrder.values();
+        String[] labels = new String[orders.length];
+        for (int i = 0; i < orders.length; i++) labels[i] = orders[i].label;
+        new AlertDialog.Builder(this).setTitle("Orden de álbumes")
+                .setSingleChoiceItems(labels, selected.ordinal(), (dialog, option) -> {
+                    dialog.dismiss();
+                    Navidrome.AlbumOrder order = orders[option];
+                    if (order == selected) return;
+                    libraryPreferences.edit().putString("album_order", order.name()).apply();
+                    navigate(albumDestination(order), false);
+                })
+                .setNeutralButton("Actualizar", (dialog, which) -> {
+                    pages.remove(destination);
+                    navigate(destination, false);
+                })
+                .setNegativeButton("Cerrar", null).show();
     }
 
     private void addNavigation() {

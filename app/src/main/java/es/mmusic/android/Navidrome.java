@@ -39,6 +39,32 @@ final class Navidrome {
 
     enum Kind { ALBUM, ARTIST, SONG }
 
+    enum AlbumOrder {
+        TITLE("Por título", "alphabeticalByName"),
+        ARTIST("Por artista", "alphabeticalByArtist"),
+        NEWEST("Novedades", "newest"),
+        RECENT("Escuchados recientemente", "recent"),
+        FREQUENT("Más escuchados", "frequent");
+
+        final String label, apiValue;
+
+        AlbumOrder(String label, String apiValue) {
+            this.label = label;
+            this.apiValue = apiValue;
+        }
+
+        static AlbumOrder read(String value) {
+            if (value != null) {
+                try {
+                    return valueOf(value);
+                } catch (IllegalArgumentException ignored) {
+                    // Older navigation state did not store an order.
+                }
+            }
+            return TITLE;
+        }
+    }
+
     static final class Item {
         final Kind kind;
         final String id, name, artist, album, cover;
@@ -105,8 +131,8 @@ final class Navidrome {
         request("ping", "");
     }
 
-    List<Item> albums(int offset) throws IOException {
-        return request("getAlbumList2", "albumList2", "type", "alphabeticalByName",
+    List<Item> albums(AlbumOrder order, int offset) throws IOException {
+        return request("getAlbumList2", "albumList2", "type", order.apiValue,
                 "size", "" + ALBUM_PAGE, "offset", "" + offset).items;
     }
 
