@@ -1,0 +1,27 @@
+# MMusic para Android
+
+Cliente de Navidrome para Android 8.0 o posterior. Introduce la URL base del servidor, incluido el prefijo si está detrás de un proxy (por ejemplo, `https://musica.ejemplo.com/navidrome`), y tus credenciales de Navidrome. Para un servidor en la red local puedes introducir su URL HTTP. La aplicación guarda la conexión cifrada con Android Keystore.
+
+- Navega por artistas y álbumes, o busca artistas, álbumes y canciones.
+- Pulsa el corazón de una canción para añadirla o quitarla de tus favoritas en Navidrome.
+- Reproduce un álbum o tus favoritas en orden o en modo aleatorio.
+- Abre **Más oídas** para consultar tus 50 canciones con más reproducciones según Navidrome. La aplicación comunica al servidor las reproducciones que superan la mitad de la canción o dos minutos, lo que suceda primero.
+- Pulsa el título del minirreproductor para abrir la barra de progreso y el control de aleatorio. Puedes pausar y saltar canciones desde la notificación de Android y la pantalla de bloqueo.
+
+## Generar la APK
+
+Instala JDK 17 o 21 y el SDK de Android con la plataforma 35 y Build Tools 35.0.0. Abre el proyecto en Android Studio o indica dónde está el SDK mediante `ANDROID_HOME` o `sdk.dir` en `local.properties`.
+
+```sh
+./gradlew :app:assembleDebug
+```
+
+En Windows usa `gradlew.bat :app:assembleDebug`. La primera compilación descarga Gradle y las dependencias. La APK de prueba firmada queda en `app/build/outputs/apk/debug/app-debug.apk` y se puede instalar directamente o mediante `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+
+Para distribuir una versión optimizada, genera una APK de tipo `release` y fírmala con tu propia clave. Esta variante activa la reducción de código y recursos.
+
+## Rendimiento
+
+La interfaz usa vistas nativas recicladas. El catálogo carga álbumes de 60 en 60 y mantiene una caché de navegación en memoria. La clasificación consulta por páginas los contadores de reproducción al abrir **Más oídas** y conserva solo la página activa y las primeras 50 canciones durante el cálculo. La consulta se cancela al salir de la vista. Las portadas se solicitan al abrir un álbum, al tamaño requerido por la interfaz.
+
+Media3 gestiona la reproducción en segundo plano y prepara el audio con un búfer ajustado para música. La aplicación transmite las canciones desde el servidor y no mantiene copias locales del audio. La barra de progreso solo se actualiza periódicamente cuando el reproductor expandido está visible y el audio está sonando.

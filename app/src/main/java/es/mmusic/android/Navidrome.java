@@ -1,0 +1,343 @@
+package es.mmusic.android;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.List;
+import java.util.PriorityQueue;
+import javax.xml.parsers.ParserConfigurationException;
+import javax.xml.parsers.SAXParserFactory;
+import org.xml.sax.Attributes;
+import org.xml.sax.SAXException;
+import org.xml.sax.XMLReader;
+import org.xml.sax.ext.DefaultHandler2;
+
+final class Navidrome {
+    static final int ALBUM_PAGE = 60;
+    private static final int RANK_PAGE = 250;
+    private static final int RANK_LIMIT = 50;
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final char[] HEX = "0123456789abcdef".toCharArray();
+    private static final Comparator<Item> BY_PLAYS = Comparator
+            .comparingLong((Item item) -> item.plays).reversed().thenComparing(item -> item.id);
+    final String server;
+    final String user;
+    final String identity;
+    private final String password;
+
+    enum Kind { ALBUM, ARTIST, SONG }
+
+    static final class Item {
+        final Kind kind;
+        final String id, name, artist, album, cover;
+        final int count, year, seconds, disc, track;
+        final long plays;
+        boolean starred;
+
+        Item(Kind kind, Attributes a) {
+            this.kind = kind;
+            id = value(a, "id");
+            String title = a.getValue(kind == Kind.SONG ? "title" : "name");
+            name = title == null || title.isEmpty() ? "Sin título" : title;
+            artist = value(a, "artist");
+            album = value(a, "album");
+            cover = value(a, "coverArt");
+            count = (int) number(a, kind == Kind.ARTIST ? "albumCount" : "songCount");
+            year = (int) number(a, "year");
+            seconds = (int) number(a, "duration");
+            disc = (int) number(a, "discNumber");
+            track = (int) number(a, "track");
+            plays = number(a, "playCount");
+            starred = !value(a, "starred").isEmpty();
+        }
+    }
+
+    static final class ApiException extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        ApiException(String message) { super(message); }
+        ApiException(String message, Throwable cause) { super(message, cause); }
+    }
+
+    static final class Result {
+        Item parent;
+        final ArrayList<Item> items = new ArrayList<>();
+    }
+
+    Navidrome(String server, String user, String password) {
+        this.server = normalize(server);
+        this.user = user.trim();
+        this.password = password;
+        if (this.user.isEmpty() || password.isEmpty()) {
+            throw new IllegalArgumentException("Introduce el usuario y la contraseña.");
+        }
+        identity = digest("SHA-256", this.server + "\n" + this.user);
+    }
+
+    private static String normalize(String input) {
+        try {
+            URI uri = new URI(input.trim()).parseServerAuthority();
+            if (("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
+                    && uri.getHost() != null && uri.getRawUserInfo() == null
+                    && uri.getRawQuery() == null && uri.getRawFragment() == null
+                    && uri.getPort() <= 65535 && uri.getPort() != 0) {
+                String address = uri.toASCIIString().replaceFirst("/+$", "");
+                return address.replaceFirst("(?i)/rest$", "");
+            }
+        } catch (URISyntaxException ignored) {
+        }
+        throw new IllegalArgumentException("Introduce una URL válida con https:// o http://.");
+    }
+
+    void ping() throws IOException {
+        request("ping", "");
+    }
+
+    List<Item> albums(int offset) throws IOException {
+        return request("getAlbumList2", "albumList2", "type", "alphabeticalByName",
+                "size", "" + ALBUM_PAGE, "offset", "" + offset).items;
+    }
+
+    List<Item> artists() throws IOException {
+        return request("getArtists", "artists").items;
+    }
+
+    Result artist(String id) throws IOException {
+        return request("getArtist", "artist", "id", id);
+    }
+
+    Result album(String id) throws IOException {
+        Result result = request("getAlbum", "album", "id", id);
+        // Stable ordering preserves the server's sequence when track tags are absent.
+        result.items.sort(Comparator.comparingInt((Item song) -> Math.max(1, song.disc))
+                .thenComparingInt(song -> song.track > 0 ? song.track : Integer.MAX_VALUE));
+        return result;
+    }
+
+    List<Item> favorites() throws IOException {
+        return request("getStarred2", "starred2").items;
+    }
+
+    List<Item> search(String query, int count) throws IOException {
+        return request("search3", "searchResult3", "query", query, "artistCount", "" + count,
+                "albumCount", "" + count, "songCount", "" + count).items;
+    }
+
+    List<Item> mostPlayed() throws IOException {
+        PriorityQueue<Item> best = new PriorityQueue<>(RANK_LIMIT, BY_PLAYS.reversed());
+        for (int offset = 0; ; ) {
+            List<Item> page = request("search3", "searchResult3", "query", "",
+                    "artistCount", "0", "albumCount", "0", "songCount", "" + RANK_PAGE,
+                    "songOffset", "" + offset).items;
+            int songs = 0;
+            for (Item item : page) {
+                if (item.kind != Kind.SONG) continue;
+                songs++;
+                if (item.plays <= 0) continue;
+                if (best.size() < RANK_LIMIT) {
+                    best.add(item);
+                } else if (BY_PLAYS.compare(item, best.peek()) < 0) {
+                    best.remove();
+                    best.add(item);
+                }
+            }
+            if (songs == 0) break;
+            offset += songs;
+        }
+        ArrayList<Item> ranked = new ArrayList<>(best);
+        ranked.sort(BY_PLAYS);
+        return ranked;
+    }
+
+    void star(String id, boolean enabled) throws IOException {
+        request(enabled ? "star" : "unstar", "", "id", id);
+    }
+
+    void scrobble(String id, long time) throws IOException {
+        request("scrobble", "", "id", id, "time", "" + time, "submission", "true");
+    }
+
+    String stream(String id) {
+        return endpoint("stream", false, "id", id);
+    }
+
+    String cover(String id, int size) {
+        return endpoint("getCoverArt", false, "id", id, "size", "" + size);
+    }
+
+    String endpoint(String method, boolean xml, String... pairs) {
+        byte[] nonce = new byte[12];
+        RANDOM.nextBytes(nonce);
+        String salt = hex(nonce);
+        String token = digest("MD5", password + salt);
+        StringBuilder url = new StringBuilder(server).append("/rest/").append(method)
+                .append(".view?u=").append(encode(user)).append("&s=").append(salt)
+                .append("&t=").append(token).append("&v=1.16.1&c=MMusic");
+        if (xml) url.append("&f=xml");
+        for (int i = 0; i < pairs.length; i += 2) {
+            url.append('&').append(pairs[i]).append('=').append(encode(pairs[i + 1]));
+        }
+        return url.toString();
+    }
+
+    static HttpURLConnection connect(String address) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) URI.create(address).toURL().openConnection();
+        connection.setConnectTimeout(8_000);
+        connection.setReadTimeout(12_000);
+        connection.setInstanceFollowRedirects(false);
+        return connection;
+    }
+
+    private Result request(String method, String section, String... pairs) throws IOException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+        HttpURLConnection connection = connect(endpoint(method, true, pairs));
+        try {
+            int status = connection.getResponseCode();
+            if (status < 200 || status >= 300) {
+                if (status >= 300 && status < 400) {
+                    throw new ApiException("El servidor redirige la petición. Usa su URL final.");
+                }
+                throw new ApiException("El servidor respondió con HTTP " + status + ".");
+            }
+            try (InputStream input = connection.getInputStream()) {
+                return parse(input, section);
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    static Result parse(InputStream input, String section) throws IOException {
+        Response handler = new Response(section);
+        try {
+            SAXParserFactory factory = SAXParserFactory.newInstance();
+            factory.setNamespaceAware(true);
+            XMLReader reader = factory.newSAXParser().getXMLReader();
+            reader.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            reader.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            reader.setProperty("http://xml.org/sax/properties/lexical-handler", handler);
+            reader.setContentHandler(handler);
+            reader.setErrorHandler(handler);
+            reader.parse(new org.xml.sax.InputSource(input));
+        } catch (SAXException e) {
+            if (e.getCause() instanceof IOException) throw (IOException) e.getCause();
+            throw new ApiException("La respuesta del servidor no tiene el formato Subsonic.", e);
+        } catch (ParserConfigurationException e) {
+            throw new ApiException("No se pudo leer la respuesta del servidor.", e);
+        }
+        if (!"ok".equals(handler.status)) {
+            String message = handler.error;
+            if (message.isEmpty()) message = "La respuesta del servidor no tiene el formato Subsonic.";
+            throw new ApiException(message);
+        }
+        if (!section.isEmpty() && !handler.found) {
+            throw new ApiException("Faltan datos en la respuesta del servidor.");
+        }
+        return handler.result;
+    }
+
+    private static final class Response extends DefaultHandler2 {
+        final Result result = new Result();
+        final String section;
+        final Deque<String> path = new ArrayDeque<>();
+        String status = "", error = "";
+        boolean found;
+
+        Response(String section) {
+            this.section = section;
+        }
+
+        @Override public void startDTD(String name, String publicId, String systemId) throws SAXException {
+            throw new SAXException("DTD");
+        }
+
+        @Override public void startElement(String uri, String name, String qName, Attributes a)
+                throws SAXException {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new SAXException(new InterruptedIOException());
+            }
+            int depth = path.size();
+            if (depth == 0 && name.equals("subsonic-response")) status = value(a, "status");
+            if (depth == 1 && name.equals("error")) {
+                String code = value(a, "code");
+                error = switch (code) {
+                    case "40" -> "El usuario o la contraseña son incorrectos.";
+                    case "50" -> "Tu usuario no tiene permiso para esta operación.";
+                    default -> "Navidrome devolvió un error" + (code.matches("[0-9]+") ? " (" + code + ")." : ".");
+                };
+            }
+            Kind kind = switch (name) {
+                case "album" -> Kind.ALBUM;
+                case "artist" -> Kind.ARTIST;
+                case "song" -> Kind.SONG;
+                default -> null;
+            };
+            if (depth == 1 && name.equals(section)) {
+                found = true;
+                if (kind != null) result.parent = new Item(kind, a);
+            }
+            if (kind != null && !value(a, "id").isEmpty()
+                    && ((depth == 2 && section.equals(path.peek()))
+                    || (depth == 3 && section.equals("artists") && found && "index".equals(path.peek())))) {
+                if (!section.equals("artists") || kind == Kind.ARTIST) {
+                    result.items.add(new Item(kind, a));
+                }
+            }
+            path.push(name);
+        }
+
+        @Override public void endElement(String uri, String name, String qName) {
+            path.pop();
+        }
+    }
+
+    private static String encode(String text) {
+        try {
+            return URLEncoder.encode(text, "UTF-8");
+        } catch (java.io.UnsupportedEncodingException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static String digest(String algorithm, String value) {
+        try {
+            return hex(MessageDigest.getInstance(algorithm).digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static String hex(byte[] bytes) {
+        char[] result = new char[bytes.length * 2];
+        for (int i = 0; i < bytes.length; i++) {
+            result[i * 2] = HEX[(bytes[i] & 255) >>> 4];
+            result[i * 2 + 1] = HEX[bytes[i] & 15];
+        }
+        return new String(result);
+    }
+
+    private static String value(Attributes a, String name) {
+        String data = a.getValue(name);
+        return data == null ? "" : data;
+    }
+
+    private static long number(Attributes a, String name) {
+        try {
+            return Long.parseLong(value(a, name));
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
+    }
+}

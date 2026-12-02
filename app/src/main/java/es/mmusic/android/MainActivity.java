@@ -1,0 +1,1117 @@
+package es.mmusic.android;
+
+import android.app.Activity;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.session.MediaController;
+import androidx.media3.session.SessionToken;
+
+import com.google.common.util.concurrent.ListenableFuture;
+
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+public final class MainActivity extends Activity {
+    private static final int BACKGROUND = Color.rgb(16, 23, 25);
+    private static final int SURFACE = Color.rgb(29, 42, 44);
+    private static final int MUTED = Color.rgb(174, 193, 191);
+    private static final int TEXT = Color.rgb(240, 248, 242);
+    private static final int ACCENT = Color.rgb(201, 250, 121);
+    private static final int ERROR = Color.rgb(255, 171, 158);
+    private static final long CACHE_MS = 5 * 60_000L;
+
+    private enum Section {
+        ALBUMS("Álbumes"), ARTISTS("Artistas"), FAVORITES("Favoritas"), RANK("Más oídas"),
+        SEARCH("Buscar"), ALBUM("Álbum"), ARTIST("Artista");
+
+        final String label;
+        Section(String label) { this.label = label; }
+    }
+
+    private record Destination(Section section, String id, String label) {}
+    private record Page(Navidrome.Item parent, List<Navidrome.Item> items,
+                        boolean more, long loadedAt) {}
+    private record Scroll(int row, int top) {}
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService catalog = Executors.newFixedThreadPool(2);
+    private final ExecutorService changes = Executors.newSingleThreadExecutor();
+    private final ExecutorService artwork = Executors.newSingleThreadExecutor();
+    private final android.util.LruCache<Destination, Page> pages = new android.util.LruCache<>(12);
+    private final android.util.LruCache<String, Bitmap> covers = new android.util.LruCache<>(3 * 1024 * 1024) {
+        @Override protected int sizeOf(String key, Bitmap value) { return value.getAllocationByteCount(); }
+    };
+    private final android.util.LruCache<Destination, Scroll> positions = new android.util.LruCache<>(12);
+    private final ArrayDeque<Destination> history = new ArrayDeque<>();
+    private final java.util.HashSet<String> changingFavorites = new java.util.HashSet<>();
+    private ConnectionStore store;
+    private Navidrome api;
+    private Destination destination;
+    private Future<?> loadTask, artTask;
+    private int loadGeneration;
+    private boolean started, setup, connecting, expanded, dragging, reloadOnStart;
+    private Page page;
+    private Bitmap albumCover;
+    private LinearLayout root, playerPanel;
+    private TextView playerTitle, playerSubtitle, playToggle, playerPrevious, playerNext, shuffleToggle, time;
+    private LinearLayout seekPanel;
+    private SeekBar seek;
+    private ListView list;
+    private Rows rows;
+    private ListenableFuture<MediaController> controllerFuture;
+    private MediaController controller;
+    private Runnable pendingPlayback;
+    private final Runnable progress = this::updateProgress;
+    private final Player.Listener listener = new Player.Listener() {
+        @Override public void onEvents(Player player, Player.Events events) { updatePlayer(); }
+
+        @Override public void onPlayerError(PlaybackException error) {
+            toast("No se pudo reproducir la canción. Pulsa Reproducir para reintentar.");
+        }
+    };
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        store = new ConnectionStore(this);
+        connecting = true;
+        showSetup("Cargando la conexión…");
+        changes.execute(() -> {
+            Navidrome account = null;
+            boolean failed = false;
+            try {
+                account = store.load();
+            } catch (Exception e) {
+                failed = true;
+            }
+            Navidrome saved = account;
+            boolean unavailable = failed;
+            main.post(() -> {
+                if (isDestroyed()) return;
+                connecting = false;
+                if (saved == null) {
+                    showSetup(unavailable ? "Vuelve a introducir los datos del servidor." : "");
+                } else {
+                    api = saved;
+                    select(Section.ALBUMS);
+                }
+            });
+        });
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        started = true;
+        if (api != null) connectPlayer();
+        if (reloadOnStart) {
+            reloadOnStart = false;
+            load(false);
+        }
+    }
+
+    @Override protected void onStop() {
+        started = false;
+        main.removeCallbacks(progress);
+        if (!setup && destination.section == Section.RANK && loadTask != null) {
+            cancelLoad();
+            reloadOnStart = true;
+        }
+        pendingPlayback = null;
+        if (controller != null) controller.removeListener(listener);
+        if (controllerFuture != null) MediaController.releaseFuture(controllerFuture);
+        controller = null;
+        controllerFuture = null;
+        super.onStop();
+    }
+
+    @Override protected void onDestroy() {
+        cancelLoad();
+        if (artTask != null) artTask.cancel(true);
+        catalog.shutdownNow();
+        artwork.shutdownNow();
+        changes.shutdown();
+        main.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+
+    @Override public void onBackPressed() {
+        if (connecting) return;
+        if (setup && api != null) {
+            navigate(destination, true);
+        } else if (expanded) {
+            expanded = false;
+            updatePlayer();
+        } else if (!history.isEmpty()) {
+            navigate(history.pop(), true);
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    private void connectPlayer() {
+        if (!started || controllerFuture != null) return;
+        SessionToken token = new SessionToken(this, new ComponentName(this, PlaybackService.class));
+        ListenableFuture<MediaController> future = new MediaController.Builder(this, token).buildAsync();
+        controllerFuture = future;
+        future.addListener(() -> {
+            if (controllerFuture != future) return;
+            try {
+                controller = future.get();
+                controller.addListener(listener);
+                Runnable action = pendingPlayback;
+                pendingPlayback = null;
+                if (action != null) action.run();
+                updatePlayer();
+            } catch (Exception e) {
+                controllerFuture = null;
+                pendingPlayback = null;
+                toast("El reproductor no está disponible.");
+            }
+        }, command -> main.post(command));
+    }
+
+    private void select(Section section) {
+        history.clear();
+        navigate(new Destination(section, "", section.label), false);
+    }
+
+    private void open(Navidrome.Item item) {
+        history.push(destination);
+        Section section = item.kind == Navidrome.Kind.ARTIST ? Section.ARTIST : Section.ALBUM;
+        navigate(new Destination(section, item.id, item.name), true);
+    }
+
+    private void navigate(Destination target, boolean allowCache) {
+        rememberScroll();
+        cancelLoad();
+        reloadOnStart = false;
+        if (artTask != null) artTask.cancel(true);
+        setup = false;
+        destination = target;
+        albumCover = null;
+        Page cached = pages.get(target);
+        if (cached != null && (allowCache || SystemClock.elapsedRealtime() - cached.loadedAt < CACHE_MS)) {
+            showPage(cached);
+        } else if (target.section == Section.SEARCH && target.id.isEmpty()) {
+            showPage(new Page(null, java.util.Collections.emptyList(), false, SystemClock.elapsedRealtime()));
+        } else {
+            page = null;
+            showLoading();
+            load(false);
+        }
+        connectPlayer();
+    }
+
+    private void rememberScroll() {
+        if (list != null && list.getChildCount() != 0) {
+            positions.put(destination, new Scroll(list.getFirstVisiblePosition(), list.getChildAt(0).getTop()));
+        }
+    }
+
+    private void cancelLoad() {
+        ++loadGeneration;
+        if (loadTask != null) loadTask.cancel(true);
+        loadTask = null;
+    }
+
+    private void load(boolean append) {
+        cancelLoad();
+        int generation = loadGeneration;
+        Destination target = destination;
+        Navidrome account = api;
+        Page previous = page;
+        loadTask = catalog.submit(() -> {
+            try {
+                Page result = fetch(account, target, append ? previous : null);
+                main.post(() -> {
+                    if (loadGeneration != generation || isDestroyed()) return;
+                    loadTask = null;
+                    pages.put(target, result);
+                    if (append && list != null && rows != null) {
+                        page = result;
+                        rows.items = result.items;
+                        rows.notifyDataSetChanged();
+                        updateMore();
+                    } else {
+                        showPage(result);
+                    }
+                });
+            } catch (Exception e) {
+                if (Thread.currentThread().isInterrupted()) return;
+                String message = connectionError(e);
+                main.post(() -> {
+                    if (loadGeneration != generation || isDestroyed()) return;
+                    loadTask = null;
+                    if (append) {
+                        updateMore();
+                        toast(message);
+                    } else {
+                        screen();
+                        message(message, false, () -> {
+                            showLoading();
+                            load(false);
+                        });
+                    }
+                });
+            }
+        });
+    }
+
+    private Page fetch(Navidrome account, Destination target, Page previous) throws IOException {
+        Navidrome.Result detail = null;
+        List<Navidrome.Item> data;
+        boolean more = false;
+        switch (target.section) {
+            case ALBUMS -> {
+                int offset = previous == null ? 0 : previous.items.size();
+                data = account.albums(offset);
+                more = data.size() == Navidrome.ALBUM_PAGE;
+                if (previous != null) {
+                    ArrayList<Navidrome.Item> combined = new ArrayList<>(previous.items);
+                    combined.addAll(data);
+                    data = combined;
+                }
+            }
+            case ARTISTS -> data = account.artists();
+            case FAVORITES -> data = account.favorites();
+            case RANK -> data = account.mostPlayed();
+            case SEARCH -> data = account.search(target.id, 30);
+            case ARTIST -> { detail = account.artist(target.id); data = detail.items; }
+            case ALBUM -> { detail = account.album(target.id); data = detail.items; }
+            default -> throw new AssertionError(target.section);
+        }
+        return new Page(detail == null ? null : detail.parent, data, more, SystemClock.elapsedRealtime());
+    }
+
+    private void showLoading() {
+        screen();
+        message(destination.section == Section.RANK
+                ? "Consultando el historial de reproducción…" : "Cargando…", true, null);
+    }
+
+    private void showPage(Page data) {
+        page = data;
+        screen();
+        if (destination.section == Section.RANK) {
+            TextView description = label("Tus 50 canciones con más reproducciones", 14, MUTED);
+            rootBody.addView(description);
+        }
+        if (data.parent != null) addDetail(data.parent);
+        List<Navidrome.Item> playable = songs(data.items);
+        if (!playable.isEmpty() && (destination.section == Section.ALBUM
+                || destination.section == Section.FAVORITES || destination.section == Section.RANK)) {
+            LinearLayout actions = line();
+            actions.setPadding(0, dp(12), 0, dp(8));
+            actions.addView(button("Reproducir", true, () -> play(playable, 0, false)),
+                    new LinearLayout.LayoutParams(0, dp(48), 1));
+            LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, dp(48), 1);
+            second.leftMargin = dp(8);
+            actions.addView(button("Aleatorio", false, () -> play(playable, 0, true)), second);
+            rootBody.addView(actions);
+        }
+        if (data.items.isEmpty() && !data.more) {
+            String empty = switch (destination.section) {
+                case SEARCH -> destination.id.isEmpty() ? "Busca un artista, un álbum o una canción."
+                        : "No hay resultados para esta búsqueda.";
+                case FAVORITES -> "Pulsa el corazón de una canción para añadirla a tus favoritas.";
+                case RANK -> "El servidor todavía no registra reproducciones de canciones.";
+                default -> "Aquí todavía no hay música.";
+            };
+            message(empty, false, null);
+            return;
+        }
+
+        list = new ListView(this);
+        list.setDivider(null);
+        list.setClipToPadding(false);
+        list.setPadding(0, dp(5), 0, dp(4));
+        if (destination.section == Section.ALBUMS) {
+            moreButton = button("Cargar más álbumes", false, () -> {
+                if (!page.more || loadTask != null) return;
+                updateMoreLoading();
+                load(true);
+            });
+            LinearLayout footer = column();
+            footer.setPadding(0, dp(7), 0, dp(7));
+            footer.addView(moreButton, new LinearLayout.LayoutParams(-1, dp(48)));
+            list.addFooterView(footer, null, false);
+            updateMore();
+        }
+        rows = new Rows(data.items);
+        list.setAdapter(rows);
+        Scroll scroll = positions.get(destination);
+        if (scroll != null && scroll.row < data.items.size()) list.setSelectionFromTop(scroll.row, scroll.top);
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            if (position >= rows.items.size()) return;
+            Navidrome.Item item = rows.items.get(position);
+            if (item.kind == Navidrome.Kind.SONG) {
+                int index = playable.indexOf(item);
+                if (index >= 0) play(playable, index, false);
+            } else {
+                open(item);
+            }
+        });
+        rootBody.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+    }
+
+    private TextView moreButton;
+
+    private void updateMoreLoading() {
+        moreButton.setEnabled(false);
+        moreButton.setText("Cargando…");
+    }
+
+    private void updateMore() {
+        moreButton.setText("Cargar más álbumes");
+        moreButton.setEnabled(true);
+        moreButton.setVisibility(page.more ? View.VISIBLE : View.GONE);
+    }
+
+    private void addDetail(Navidrome.Item item) {
+        LinearLayout metadata = line();
+        metadata.setPadding(0, dp(8), 0, dp(8));
+        if (item.kind == Navidrome.Kind.ALBUM) {
+            ImageView image = new ImageView(this);
+            image.setImageResource(es.mmusic.android.R.drawable.ic_music);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setBackground(round(SURFACE, 12));
+            image.setClipToOutline(true);
+            metadata.addView(image, new LinearLayout.LayoutParams(dp(72), dp(72)));
+            if (!item.cover.isEmpty()) showCover(item.cover, image);
+        }
+        LinearLayout text = column();
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+        params.leftMargin = item.kind == Navidrome.Kind.ALBUM ? dp(14) : 0;
+        if (item.kind == Navidrome.Kind.ALBUM && !item.artist.isEmpty()) {
+            text.addView(label(item.artist, 18, TEXT));
+        }
+        String info = item.kind == Navidrome.Kind.ARTIST ? item.count + " álbumes"
+                : item.count + " canciones" + (item.year > 0 ? "  ·  " + item.year : "");
+        text.addView(label(info, 14, MUTED));
+        metadata.addView(text, params);
+        rootBody.addView(metadata);
+    }
+
+    private void showCover(String id, ImageView image) {
+        if (albumCover == null) albumCover = covers.get(id);
+        if (albumCover != null) {
+            image.setImageBitmap(albumCover);
+            return;
+        }
+        Navidrome account = api;
+        int generation = loadGeneration;
+        int size = Math.min(256, dp(72));
+        if (artTask != null) artTask.cancel(true);
+        artTask = artwork.submit(() -> {
+            try {
+                HttpURLConnection connection = Navidrome.connect(account.cover(id, size));
+                Bitmap bitmap;
+                try (java.io.BufferedInputStream input = new java.io.BufferedInputStream(connection.getInputStream())) {
+                    BitmapFactory.Options options = new BitmapFactory.Options();
+                    input.mark(128 * 1024);
+                    options.inJustDecodeBounds = true;
+                    BitmapFactory.decodeStream(input, null, options);
+                    input.reset();
+                    options.inJustDecodeBounds = false;
+                    options.inSampleSize = 1;
+                    int edge = Math.max(options.outWidth, options.outHeight);
+                    while (edge / options.inSampleSize > size * 2) options.inSampleSize *= 2;
+                    bitmap = BitmapFactory.decodeStream(input, null, options);
+                } finally {
+                    connection.disconnect();
+                }
+                if (bitmap == null || Thread.currentThread().isInterrupted()) return;
+                main.post(() -> {
+                    if (isDestroyed() || setup || api != account || loadGeneration != generation) return;
+                    albumCover = bitmap;
+                    covers.put(id, bitmap);
+                    image.setImageBitmap(bitmap);
+                });
+            } catch (IOException ignored) {
+                // The album remains playable with the default artwork.
+            }
+        });
+    }
+
+    private void changeFavorite(Navidrome.Item item) {
+        if (!changingFavorites.add(item.id)) return;
+        Navidrome account = api;
+        boolean enable = !item.starred;
+        if (rows != null) rows.notifyDataSetChanged();
+        changes.execute(() -> {
+            String problem = null;
+            try {
+                account.star(item.id, enable);
+            } catch (Exception e) {
+                problem = connectionError(e);
+            }
+            String failure = problem;
+            main.post(() -> {
+                if (isDestroyed() || account != api) return;
+                changingFavorites.remove(item.id);
+                if (failure != null) {
+                    toast(failure);
+                } else {
+                    item.starred = enable;
+                    for (Page cached : pages.snapshot().values()) {
+                        for (Navidrome.Item other : cached.items) {
+                            if (other.kind == Navidrome.Kind.SONG && other.id.equals(item.id)) {
+                                other.starred = enable;
+                            }
+                        }
+                    }
+                    pages.remove(new Destination(Section.FAVORITES, "", Section.FAVORITES.label));
+                    if (!setup && destination.section == Section.FAVORITES) {
+                        showLoading();
+                        load(false);
+                        return;
+                    }
+                }
+                if (rows != null) rows.notifyDataSetChanged();
+            });
+        });
+    }
+
+    private static List<Navidrome.Item> songs(List<Navidrome.Item> items) {
+        ArrayList<Navidrome.Item> tracks = new ArrayList<>();
+        for (Navidrome.Item item : items) if (item.kind == Navidrome.Kind.SONG) tracks.add(item);
+        return tracks;
+    }
+
+    private void play(List<Navidrome.Item> tracks, int index, boolean random) {
+        if (tracks.isEmpty()) return;
+        Runnable action = () -> {
+            ArrayList<MediaItem> queue = new ArrayList<>(tracks.size());
+            for (Navidrome.Item song : tracks) {
+                MediaMetadata metadata = new MediaMetadata.Builder().setTitle(song.name)
+                        .setArtist(song.artist).setAlbumTitle(song.album).build();
+                Uri track = new Uri.Builder().scheme("mmusic").authority(api.identity)
+                        .appendPath(song.id).build();
+                MediaItem.RequestMetadata request = new MediaItem.RequestMetadata.Builder()
+                        .setMediaUri(track).build();
+                queue.add(new MediaItem.Builder().setMediaId(song.id).setMediaMetadata(metadata)
+                        .setRequestMetadata(request).build());
+            }
+            controller.setShuffleModeEnabled(random);
+            if (random) controller.setMediaItems(queue, true);
+            else controller.setMediaItems(queue, index, 0);
+            controller.prepare();
+            controller.play();
+        };
+        if (controller == null) {
+            pendingPlayback = action;
+            connectPlayer();
+        } else {
+            action.run();
+        }
+    }
+
+    private LinearLayout rootBody;
+
+    private void screen() {
+        createRoot();
+        list = null;
+        rows = null;
+        dragging = false;
+        boolean detail = destination.section == Section.ALBUM || destination.section == Section.ARTIST;
+        LinearLayout header = line();
+        if (detail || destination.section == Section.SEARCH && !history.isEmpty()) {
+            header.addView(control("‹", "Volver", this::onBackPressed), new LinearLayout.LayoutParams(dp(42), dp(48)));
+        } else {
+            ImageView logo = new ImageView(this);
+            logo.setImageResource(R.drawable.ic_music);
+            header.addView(logo, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        }
+        TextView brand = label("MMusic", 17, TEXT);
+        brand.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        brand.setPadding(dp(9), 0, 0, 0);
+        header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+        if (destination.section != Section.SEARCH) {
+            header.addView(button("Buscar", false, () -> {
+                history.push(destination);
+                navigate(new Destination(Section.SEARCH, "", "Buscar"), true);
+            }), new LinearLayout.LayoutParams(-2, dp(44)));
+        }
+        header.addView(control("⚙", "Ajustes del servidor", () -> {
+            rememberScroll();
+            cancelLoad();
+            showSetup("");
+        }), new LinearLayout.LayoutParams(dp(48), dp(48)));
+        root.addView(header, new LinearLayout.LayoutParams(-1, dp(58)));
+
+        rootBody = column();
+        root.addView(rootBody, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView heading = label(destination.label, 32, TEXT);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        heading.setMaxLines(2);
+        heading.setEllipsize(TextUtils.TruncateAt.END);
+        heading.setPadding(0, dp(8), 0, dp(10));
+        rootBody.addView(heading);
+
+        if (destination.section == Section.SEARCH) addSearchField();
+
+        makePlayer();
+        LinearLayout tabs = line();
+        for (Section section : new Section[] {Section.ALBUMS, Section.ARTISTS, Section.FAVORITES, Section.RANK}) {
+            boolean active = destination.section == section
+                    || section == Section.ALBUMS && destination.section == Section.ALBUM
+                    || section == Section.ARTISTS && destination.section == Section.ARTIST;
+            TextView tab = button(section.label, active, () -> select(section));
+            tab.setTextSize(13);
+            tab.setPadding(dp(3), 0, dp(3), 0);
+            tab.setSelected(active);
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(46), 1);
+            if (tabs.getChildCount() > 0) placement.leftMargin = dp(4);
+            tabs.addView(tab, placement);
+        }
+        tabs.setPadding(0, dp(6), 0, dp(8));
+        root.addView(tabs);
+        updatePlayer();
+    }
+
+    private void addSearchField() {
+        LinearLayout search = line();
+        EditText query = input("Artista, álbum o canción", InputType.TYPE_CLASS_TEXT, destination.id);
+        query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        search.addView(query, new LinearLayout.LayoutParams(0, dp(52), 1));
+        Runnable submit = () -> {
+            String term = query.getText().toString().trim();
+            if (term.isEmpty()) return;
+            ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE))
+                    .hideSoftInputFromWindow(query.getWindowToken(), 0);
+            navigate(new Destination(Section.SEARCH, term, "Buscar"), true);
+        };
+        query.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+            submit.run();
+            return true;
+        });
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(48));
+        params.leftMargin = dp(8);
+        search.addView(button("Buscar", true, submit), params);
+        rootBody.addView(search);
+    }
+
+    private void showSetup(String initialMessage) {
+        setup = true;
+        playerPanel = null;
+        main.removeCallbacks(progress);
+        createRoot();
+        list = null;
+        rows = null;
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, -1));
+        LinearLayout form = column();
+        form.setGravity(Gravity.CENTER_VERTICAL);
+        form.setPadding(dp(8), dp(24), dp(8), dp(28));
+        scroll.addView(form);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_music);
+        form.addView(logo, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        TextView title = label("MMusic", 42, TEXT);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        title.setPadding(0, dp(14), 0, dp(4));
+        form.addView(title);
+        TextView intro = label("Conecta con tu servidor Navidrome", 17, MUTED);
+        intro.setPadding(0, 0, 0, dp(22));
+        form.addView(intro);
+
+        EditText url = addField(form, "URL del servidor", "https://musica.ejemplo.com",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, api == null ? "" : api.server);
+        EditText user = addField(form, "Usuario", "Usuario de Navidrome",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_NORMAL, api == null ? "" : api.user);
+        EditText password = addField(form, "Contraseña", "Contraseña de Navidrome",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, "");
+        TextView status = label(initialMessage, 14, MUTED);
+        status.setPadding(0, dp(10), 0, dp(10));
+        TextView connect = button("Conectar", true, () -> {});
+        connect.setEnabled(!connecting);
+        connect.setOnClickListener(v -> {
+            if (connecting) return;
+            String secret = password.getText().toString();
+            Navidrome account;
+            try {
+                account = new Navidrome(url.getText().toString(), user.getText().toString(), secret);
+            } catch (IllegalArgumentException e) {
+                status.setTextColor(ERROR);
+                status.setText(e.getMessage());
+                return;
+            }
+
+            Runnable verify = () -> testConnection(account, secret, connect, status);
+            if (account.server.regionMatches(true, 0, "http://", 0, 7)) {
+                new android.app.AlertDialog.Builder(this).setTitle("Conexión HTTP")
+                        .setMessage("HTTP envía el tráfico sin cifrar. Usa una red local de confianza.")
+                        .setNegativeButton("Cancelar", null)
+                        .setPositiveButton("Conectar", (dialog, which) -> verify.run()).show();
+            } else {
+                verify.run();
+            }
+        });
+        password.setImeOptions(EditorInfo.IME_ACTION_GO);
+        password.setOnEditorActionListener((v, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_GO) return false;
+            connect.performClick();
+            return true;
+        });
+        form.addView(status);
+        form.addView(connect, new LinearLayout.LayoutParams(-1, dp(50)));
+        if (api != null) {
+            LinearLayout.LayoutParams cancel = new LinearLayout.LayoutParams(-1, dp(46));
+            cancel.topMargin = dp(8);
+            form.addView(button("Volver al catálogo", false, () -> {
+                if (!connecting) navigate(destination, true);
+            }), cancel);
+        }
+    }
+
+    private EditText addField(LinearLayout form, String name, String hint, int inputType, String value) {
+        TextView title = label(name, 14, TEXT);
+        title.setPadding(0, dp(9), 0, dp(5));
+        form.addView(title);
+        EditText field = input(hint, inputType, value);
+        field.setId(View.generateViewId());
+        field.setSaveEnabled(false);
+        title.setLabelFor(field.getId());
+        form.addView(field, new LinearLayout.LayoutParams(-1, dp(54)));
+        return field;
+    }
+
+    private void testConnection(Navidrome account, String password, TextView button, TextView status) {
+        connecting = true;
+        button.setEnabled(false);
+        status.setTextColor(MUTED);
+        status.setText("Comprobando la conexión…");
+        changes.execute(() -> {
+            String problem = null;
+            try {
+                account.ping();
+            } catch (Exception e) {
+                problem = connectionError(e);
+            }
+            String failure = problem;
+            main.post(() -> {
+                if (isDestroyed()) return;
+                if (failure != null) {
+                    connectionFailed(button, status, failure);
+                } else {
+                    if (controller != null) {
+                        controller.stop();
+                        controller.clearMediaItems();
+                    }
+                    persistConnection(account, password, button, status);
+                }
+            });
+        });
+    }
+
+    private void persistConnection(Navidrome account, String password, TextView button, TextView status) {
+        changes.execute(() -> {
+            try {
+                store.save(account, password);
+            } catch (Exception e) {
+                main.post(() -> {
+                    if (!isDestroyed()) connectionFailed(button, status, "No se pudo guardar la conexión.");
+                });
+                return;
+            }
+            main.post(() -> {
+                if (isDestroyed()) return;
+                connecting = false;
+                pendingPlayback = null;
+                api = account;
+                pages.evictAll();
+                positions.evictAll();
+                covers.evictAll();
+                changingFavorites.clear();
+                select(Section.ALBUMS);
+            });
+        });
+    }
+
+    private void connectionFailed(TextView button, TextView status, String failure) {
+        connecting = false;
+        button.setEnabled(true);
+        status.setTextColor(ERROR);
+        status.setText(failure);
+    }
+
+    private void makePlayer() {
+        playerPanel = column();
+        playerPanel.setBackground(round(SURFACE, 16));
+        playerPanel.setPadding(dp(10), dp(5), dp(5), dp(5));
+        LinearLayout mini = line();
+        LinearLayout metadata = column();
+        metadata.setGravity(Gravity.CENTER_VERTICAL);
+        metadata.setPadding(dp(4), 0, dp(4), 0);
+        metadata.setBackground(touch(SURFACE, 10));
+        metadata.setOnClickListener(v -> {
+            expanded = !expanded;
+            updatePlayer();
+        });
+        playerTitle = oneLine("", 15, TEXT);
+        playerTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        playerSubtitle = oneLine("", 12, MUTED);
+        metadata.addView(playerTitle);
+        metadata.addView(playerSubtitle);
+        mini.addView(metadata, new LinearLayout.LayoutParams(0, dp(50), 1));
+        playerPrevious = control("‹", "Canción anterior", () -> {
+            if (controller != null) controller.seekToPrevious();
+        });
+        mini.addView(playerPrevious, new LinearLayout.LayoutParams(dp(44), dp(48)));
+        playToggle = control("▶", "Reproducir", this::togglePlayback);
+        mini.addView(playToggle, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        playerNext = control("›", "Siguiente canción", () -> {
+            if (controller != null) controller.seekToNextMediaItem();
+        });
+        mini.addView(playerNext, new LinearLayout.LayoutParams(dp(44), dp(48)));
+        playerPanel.addView(mini);
+
+        seekPanel = column();
+        seek = new SeekBar(this);
+        seek.setMax(1_000);
+        seek.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        seek.setThumbTintList(ColorStateList.valueOf(ACCENT));
+        seek.setContentDescription("Posición de reproducción");
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar bar) { dragging = true; }
+
+            @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
+                if (!fromUser || controller == null || controller.getDuration() <= 0) return;
+                long duration = controller.getDuration();
+                long position = duration * value / 1_000;
+                if (dragging) {
+                    showTimes(position, duration);
+                } else {
+                    controller.seekTo(position);
+                }
+            }
+
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                dragging = false;
+                if (controller != null && controller.getDuration() > 0) {
+                    controller.seekTo(controller.getDuration() * bar.getProgress() / 1_000);
+                }
+            }
+        });
+        seekPanel.addView(seek, new LinearLayout.LayoutParams(-1, dp(40)));
+        LinearLayout controls = line();
+        time = label("", 13, MUTED);
+        time.setPadding(dp(6), 0, 0, 0);
+        controls.addView(time, new LinearLayout.LayoutParams(0, -2, 1));
+        shuffleToggle = button("Orden", false, () -> {
+            if (controller != null) controller.setShuffleModeEnabled(!controller.getShuffleModeEnabled());
+        });
+        controls.addView(shuffleToggle, new LinearLayout.LayoutParams(-2, dp(44)));
+        seekPanel.addView(controls);
+        playerPanel.addView(seekPanel);
+        root.addView(playerPanel);
+    }
+
+    private void togglePlayback() {
+        if (controller == null) return;
+        if (controller.getPlayerError() != null || controller.getPlaybackState() == Player.STATE_IDLE) {
+            controller.prepare();
+            controller.play();
+        } else if (controller.getPlaybackState() == Player.STATE_ENDED) {
+            controller.seekToDefaultPosition(controller.getCurrentTimeline()
+                    .getFirstWindowIndex(controller.getShuffleModeEnabled()));
+            controller.play();
+        } else if (controller.getPlayWhenReady()) {
+            controller.pause();
+        } else {
+            controller.play();
+        }
+    }
+
+    private void updatePlayer() {
+        main.removeCallbacks(progress);
+        if (playerPanel == null) return;
+        boolean hasTrack = controller != null && controller.getCurrentMediaItem() != null;
+        playerPanel.setVisibility(hasTrack ? View.VISIBLE : View.GONE);
+        if (!hasTrack) return;
+        MediaMetadata metadata = controller.getMediaMetadata();
+        playerTitle.setText(metadata.title);
+        playerSubtitle.setText(controller.getPlaybackState() == Player.STATE_BUFFERING ? "Cargando audio…"
+                : controller.getPlayerError() != null ? "Error de reproducción" : metadata.artist);
+        boolean pause = controller.getPlayWhenReady() && controller.getPlayerError() == null
+                && controller.getPlaybackState() != Player.STATE_ENDED;
+        playToggle.setText(pause ? "❚❚" : "▶");
+        playToggle.setContentDescription(pause ? "Pausar" : "Reproducir");
+        playerPrevious.setEnabled(controller.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS));
+        playerNext.setEnabled(controller.hasNextMediaItem());
+        playerNext.setAlpha(controller.hasNextMediaItem() ? 1f : .45f);
+        shuffleToggle.setText(controller.getShuffleModeEnabled() ? "Aleatorio activado" : "Aleatorio desactivado");
+        shuffleToggle.setTextColor(controller.getShuffleModeEnabled() ? ACCENT : TEXT);
+        seekPanel.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        seek.setEnabled(controller.isCurrentMediaItemSeekable() && controller.getDuration() > 0);
+        updateProgress();
+    }
+
+    private void updateProgress() {
+        if (!started || !expanded || controller == null || playerPanel == null
+                || controller.getCurrentMediaItem() == null) return;
+        long duration = controller.getDuration();
+        long position = controller.getCurrentPosition();
+        if (!dragging) {
+            seek.setProgress(duration > 0 ? (int) (position * 1_000 / duration) : 0);
+            showTimes(position, duration);
+        }
+        if (controller.isPlaying()) main.postDelayed(progress, 1_000);
+    }
+
+    private void showTimes(long position, long duration) {
+        time.setText(formatTime(position / 1_000) + " / " + (duration > 0 ? formatTime(duration / 1_000) : "—"));
+    }
+
+    private void createRoot() {
+        root = column();
+        root.setBackgroundColor(BACKGROUND);
+        root.setFocusableInTouchMode(true);
+        root.setPadding(dp(16), 0, dp(16), 0);
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets edges = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                int bottom = Math.max(edges.bottom, insets.getInsets(WindowInsets.Type.ime()).bottom);
+                view.setPadding(edges.left + dp(16), edges.top, edges.right + dp(16), bottom);
+                return insets;
+            });
+        }
+        setContentView(root);
+        root.requestApplyInsets();
+    }
+
+    private void message(String text, boolean loading, Runnable retry) {
+        LinearLayout box = column();
+        box.setGravity(Gravity.CENTER);
+        if (loading) {
+            ProgressBar indicator = new ProgressBar(this);
+            indicator.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
+            box.addView(indicator, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        }
+        TextView caption = label(text, 16, MUTED);
+        caption.setGravity(Gravity.CENTER);
+        caption.setPadding(dp(12), dp(12), dp(12), dp(12));
+        box.addView(caption);
+        if (retry != null) box.addView(button("Reintentar", false, retry), new LinearLayout.LayoutParams(-2, dp(46)));
+        rootBody.addView(box, new LinearLayout.LayoutParams(-1, 0, 1));
+    }
+
+    private final class Rows extends BaseAdapter {
+        List<Navidrome.Item> items;
+
+        Rows(List<Navidrome.Item> items) { this.items = items; }
+        @Override public int getCount() { return items.size(); }
+        @Override public Navidrome.Item getItem(int position) { return items.get(position); }
+        @Override public long getItemId(int position) { return position; }
+
+        @Override public View getView(int position, View recycled, ViewGroup parent) {
+            Row row = recycled == null ? new Row() : (Row) recycled;
+            row.bind(getItem(position));
+            return row;
+        }
+    }
+
+    private final class Row extends LinearLayout {
+        final TextView tag, title, caption, trailing, favorite;
+        Navidrome.Item item;
+
+        Row() {
+            super(MainActivity.this);
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setMinimumHeight(dp(64));
+            setPadding(0, dp(4), 0, dp(4));
+            tag = oneLine("", 18, ACCENT);
+            tag.setGravity(Gravity.CENTER);
+            tag.setBackground(round(SURFACE, 10));
+            addView(tag, new LayoutParams(dp(42), dp(42)));
+            LinearLayout labels = column();
+            labels.setPadding(dp(11), 0, dp(2), 0);
+            title = oneLine("", 16, TEXT);
+            caption = oneLine("", 13, MUTED);
+            labels.addView(title);
+            labels.addView(caption);
+            addView(labels, new LayoutParams(0, -2, 1));
+            trailing = label("", 12, MUTED);
+            trailing.setGravity(Gravity.CENTER);
+            addView(trailing, new LayoutParams(-2, dp(42)));
+            favorite = control("♡", "Favorita", () -> changeFavorite(item));
+            favorite.setFocusable(false);
+            addView(favorite, new LayoutParams(dp(48), dp(48)));
+        }
+
+        void bind(Navidrome.Item data) {
+            item = data;
+            title.setText(data.name);
+            boolean song = data.kind == Navidrome.Kind.SONG;
+            if (song) {
+                boolean album = destination.section == Section.ALBUM;
+                tag.setText(album && data.track > 0 ? String.valueOf(data.track) : "♪");
+                String description = data.artist;
+                if (destination.section == Section.RANK) {
+                    description = data.plays + (data.plays == 1 ? " reproducción" : " reproducciones")
+                            + (description.isEmpty() ? "" : "  ·  " + description);
+                } else if (!album && !data.album.isEmpty()) {
+                    description += (description.isEmpty() ? "" : "  ·  ") + data.album;
+                }
+                caption.setText(description);
+                trailing.setText(data.seconds > 0 ? formatTime(data.seconds) : "");
+                favorite.setText(data.starred ? "♥" : "♡");
+                favorite.setTextColor(data.starred ? ACCENT : MUTED);
+                favorite.setContentDescription(data.starred ? "Quitar de favoritas" : "Añadir a favoritas");
+                favorite.setEnabled(!changingFavorites.contains(data.id));
+                favorite.setVisibility(View.VISIBLE);
+            } else {
+                boolean artist = data.kind == Navidrome.Kind.ARTIST;
+                tag.setText(artist ? "♬" : "◉");
+                caption.setText(artist ? (data.count == 1 ? "1 álbum" : data.count + " álbumes") : data.artist);
+                trailing.setText("›  ");
+                favorite.setVisibility(View.GONE);
+            }
+            caption.setVisibility(caption.length() == 0 ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    private EditText input(String hint, int type, String value) {
+        EditText field = new EditText(this);
+        field.setInputType(type);
+        field.setSingleLine(true);
+        field.setTextSize(16);
+        field.setTextColor(TEXT);
+        field.setHintTextColor(MUTED);
+        field.setHint(hint);
+        field.setText(value);
+        field.setPadding(dp(12), 0, dp(12), 0);
+        field.setBackground(round(SURFACE, 10));
+        return field;
+    }
+
+    private LinearLayout column() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout line() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setGravity(Gravity.CENTER_VERTICAL);
+        return layout;
+    }
+
+    private TextView label(CharSequence text, int size, int color) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        return view;
+    }
+
+    private TextView oneLine(String text, int size, int color) {
+        TextView view = label(text, size, color);
+        view.setSingleLine(true);
+        view.setEllipsize(TextUtils.TruncateAt.END);
+        return view;
+    }
+
+    private TextView button(String text, boolean primary, Runnable click) {
+        TextView view = label(text, 14, primary ? BACKGROUND : TEXT);
+        view.setGravity(Gravity.CENTER);
+        view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        view.setPadding(dp(10), 0, dp(10), 0);
+        view.setBackground(touch(primary ? ACCENT : SURFACE, 9));
+        view.setOnClickListener(v -> click.run());
+        view.setFocusable(true);
+        return view;
+    }
+
+    private TextView control(String glyph, String description, Runnable click) {
+        TextView view = label(glyph, 23, TEXT);
+        view.setGravity(Gravity.CENTER);
+        view.setContentDescription(description);
+        view.setBackground(touch(Color.TRANSPARENT, 9));
+        view.setOnClickListener(v -> click.run());
+        view.setFocusable(true);
+        return view;
+    }
+
+    private GradientDrawable round(int color, int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        return shape;
+    }
+
+    private RippleDrawable touch(int color, int radius) {
+        return new RippleDrawable(ColorStateList.valueOf(0x35B6D7C6),
+                round(color, radius), round(Color.WHITE, radius));
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    private static String formatTime(long seconds) {
+        if (seconds >= 3_600) {
+            return String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3_600, seconds / 60 % 60, seconds % 60);
+        }
+        return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
+    }
+
+    private static String connectionError(Exception failure) {
+        if (failure instanceof java.net.UnknownHostException) return "No se encuentra la dirección del servidor.";
+        if (failure instanceof java.net.SocketTimeoutException) return "El servidor tardó demasiado en responder.";
+        if (failure instanceof javax.net.ssl.SSLException) return "No se pudo verificar la conexión HTTPS del servidor.";
+        if (failure instanceof java.net.ConnectException) return "No se pudo conectar con Navidrome.";
+        if (failure instanceof Navidrome.ApiException) return failure.getMessage();
+        return "Error de conexión. Comprueba la URL y la red.";
+    }
+}
