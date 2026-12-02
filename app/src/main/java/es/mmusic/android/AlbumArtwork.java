@@ -37,6 +37,7 @@ final class AlbumArtwork {
         @Override protected int sizeOf(Key key, Bitmap value) { return value.getAllocationByteCount(); }
     };
     private boolean visible;
+    private boolean networkAllowed = true;
 
     AlbumArtwork(Handler main) {
         this.main = main;
@@ -45,7 +46,17 @@ final class AlbumArtwork {
 
     void setVisible(boolean visible) {
         this.visible = visible;
-        if (visible) {
+        updateRequests();
+    }
+
+    void setNetworkAllowed(boolean allowed) {
+        if (networkAllowed == allowed) return;
+        networkAllowed = allowed;
+        updateRequests();
+    }
+
+    private void updateRequests() {
+        if (visible && networkAllowed) {
             for (CoverView view : attached) view.refresh();
         } else {
             for (CoverView view : attached) view.cancel();
@@ -80,6 +91,7 @@ final class AlbumArtwork {
             view.show(cached);
             return;
         }
+        if (!networkAllowed) return;
         Long failedAt = failures.get(key);
         if (failedAt != null && SystemClock.elapsedRealtime() - failedAt < RETRY_DELAY_MS) return;
         Request existing = requests.get(key);
@@ -190,7 +202,7 @@ final class AlbumArtwork {
             if (visible && isAttachedToWindow() && key != null && !displayed) {
                 Bitmap cached = images.get(key);
                 if (cached != null) show(cached);
-                else postDelayed(load, SCROLL_DELAY_MS);
+                else if (networkAllowed) postDelayed(load, SCROLL_DELAY_MS);
             }
         }
 

@@ -20,6 +20,8 @@ import org.json.JSONObject;
 final class ConnectionStore {
     private static final String KEY = "mmusic.credentials";
     private final SharedPreferences preferences;
+    private String cachedRevision;
+    private Navidrome cachedAccount;
 
     ConnectionStore(Context context) {
         preferences = context.getSharedPreferences("connection", Context.MODE_PRIVATE);
@@ -29,16 +31,20 @@ final class ConnectionStore {
         return preferences.getString("server", null);
     }
 
-    Navidrome load() throws Exception {
+    synchronized Navidrome load() throws Exception {
         String encoded = revision();
         if (encoded == null) return null;
+        if (encoded.equals(cachedRevision)) return cachedAccount;
         byte[] iv = Base64.decode(preferences.getString("iv", ""), Base64.NO_WRAP);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE, key(false), new GCMParameterSpec(128, iv));
         byte[] data = cipher.doFinal(Base64.decode(encoded, Base64.NO_WRAP));
         JSONObject account = new JSONObject(new String(data, StandardCharsets.UTF_8));
-        return new Navidrome(account.getString("url"), account.getString("user"),
+        Navidrome decoded = new Navidrome(account.getString("url"), account.getString("user"),
                 account.getString("password"));
+        cachedRevision = encoded;
+        cachedAccount = decoded;
+        return decoded;
     }
 
     void save(Navidrome api, String password) throws Exception {

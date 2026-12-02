@@ -169,7 +169,10 @@ final class Navidrome {
         request("scrobble", "", "id", id, "time", "" + time, "submission", "true");
     }
 
-    String stream(String id) {
+    String stream(String id, int maxBitRate) {
+        if (maxBitRate > 0) {
+            return endpoint("stream", false, "id", id, "maxBitRate", Integer.toString(maxBitRate));
+        }
         return endpoint("stream", false, "id", id);
     }
 

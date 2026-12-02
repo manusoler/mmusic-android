@@ -10,6 +10,9 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -34,6 +37,7 @@ import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -93,6 +97,18 @@ public final class MainActivity extends Activity {
     private final java.util.HashSet<String> changingFavorites = new java.util.HashSet<>();
     private ConnectionStore store;
     private SharedPreferences libraryPreferences;
+    private DataUsage dataUsage;
+    private ConnectivityManager network;
+    private boolean observingNetwork;
+    private final ConnectivityManager.NetworkCallback networkCallback = new ConnectivityManager.NetworkCallback() {
+        @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+            if (started) artwork.setNetworkAllowed(!dataUsage.shouldSave());
+        }
+
+        @Override public void onLost(Network network) {
+            if (started) artwork.setNetworkAllowed(!dataUsage.shouldSave());
+        }
+    };
     private Navidrome api;
     private Destination destination;
     private Future<?> loadTask;
@@ -137,6 +153,8 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         store = new ConnectionStore(this);
+        dataUsage = new DataUsage(this);
+        network = getSystemService(ConnectivityManager.class);
         libraryPreferences = getSharedPreferences("library", MODE_PRIVATE);
         gridAlbums = libraryPreferences.getBoolean("grid", true);
         connecting = true;
@@ -167,6 +185,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         started = true;
+        updateArtworkPolicy();
         artwork.setVisible(true);
         if (api != null) connectPlayer();
         if (reloadOnStart) {
@@ -178,6 +197,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStop() {
         started = false;
         artwork.setVisible(false);
+        updateArtworkPolicy();
         if (queueDialog != null) queueDialog.dismiss();
         main.removeCallbacks(progress);
         if (!setup && destination.section == Section.RANK && loadTask != null) {
@@ -190,6 +210,18 @@ public final class MainActivity extends Activity {
         controller = null;
         controllerFuture = null;
         super.onStop();
+    }
+
+    private void updateArtworkPolicy() {
+        boolean observe = started && dataUsage.enabled() && network != null;
+        if (observe && !observingNetwork) {
+            network.registerDefaultNetworkCallback(networkCallback, main);
+            observingNetwork = true;
+        } else if (!observe && observingNetwork) {
+            network.unregisterNetworkCallback(networkCallback);
+            observingNetwork = false;
+        }
+        artwork.setNetworkAllowed(!dataUsage.shouldSave());
     }
 
     @Override protected void onDestroy() {
@@ -615,11 +647,8 @@ public final class MainActivity extends Activity {
                 navigate(new Destination(Section.SEARCH, "", "Buscar"), true);
             }), new LinearLayout.LayoutParams(-2, dp(44)));
         }
-        header.addView(control("⚙", "Ajustes del servidor", () -> {
-            rememberScroll();
-            cancelLoad();
-            showSetup("");
-        }), new LinearLayout.LayoutParams(dp(48), dp(48)));
+        header.addView(control("⚙", "Ajustes", this::showSettings),
+                new LinearLayout.LayoutParams(dp(48), dp(48)));
         root.addView(header, new LinearLayout.LayoutParams(-1, dp(58)));
 
         rootBody = column();
@@ -717,6 +746,37 @@ public final class MainActivity extends Activity {
         params.leftMargin = dp(8);
         search.addView(button("Buscar", true, submit), params);
         rootBody.addView(search);
+    }
+
+    private void showSettings() {
+        new AlertDialog.Builder(this).setTitle("Ajustes")
+                .setItems(new String[] {"Servidor Navidrome", "Ahorro de datos"}, (dialog, option) -> {
+                    if (option == 0) {
+                        rememberScroll();
+                        cancelLoad();
+                        showSetup("");
+                    } else {
+                        showDataSavings();
+                    }
+                }).show();
+    }
+
+    private void showDataSavings() {
+        LinearLayout content = column();
+        content.setPadding(dp(24), dp(12), dp(24), dp(10));
+        Switch saver = new Switch(this);
+        saver.setText("Ahorrar en redes medidas");
+        saver.setMinHeight(dp(48));
+        saver.setChecked(dataUsage.enabled());
+        saver.setOnCheckedChangeListener((button, checked) -> {
+            dataUsage.setEnabled(checked);
+            updateArtworkPolicy();
+        });
+        content.addView(saver, new LinearLayout.LayoutParams(-1, -2));
+        content.addView(label("En redes medidas se omiten las portadas nuevas y se solicita un máximo de "
+                + "128 kb/s al abrir el audio. El límite depende de la transcodificación de Navidrome.", 14, MUTED));
+        new AlertDialog.Builder(this).setTitle("Ahorro de datos").setView(content)
+                .setPositiveButton("Cerrar", null).show();
     }
 
     private void showSetup(String initialMessage) {

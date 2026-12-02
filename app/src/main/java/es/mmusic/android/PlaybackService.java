@@ -18,6 +18,8 @@ import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.exoplayer.source.ShuffleOrder;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.session.MediaSession;
@@ -56,23 +58,20 @@ public final class PlaybackService extends MediaSessionService implements Player
     private String songId, songAccount;
     private long songDuration;
     private ConnectionStore store;
+    private DataUsage dataUsage;
     private long startedAt, accumulated, playingSince = -1;
     private boolean reported;
 
     @Override public void onCreate() {
         super.onCreate();
         store = new ConnectionStore(this);
+        dataUsage = new DataUsage(this);
         queueStore = new QueueStore(getNoBackupFilesDir().toPath());
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                 .setUserAgent("MMusic/1.0")
                 .setConnectTimeoutMs(8_000)
                 .setReadTimeoutMs(12_000);
-        ResolvingDataSource.Factory sources = new ResolvingDataSource.Factory(http, spec -> {
-            Navidrome api = accountFor(spec.uri.getAuthority());
-            String id = spec.uri.getLastPathSegment();
-            if (api == null || id == null) throw new IOException("Conexión no disponible.");
-            return spec.withUri(Uri.parse(api.stream(id)));
-        });
+        DataSource.Factory sources = () -> new ResolvingDataSource(http.createDataSource(), new StreamResolver());
         DefaultLoadControl buffers = new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(15_000, 30_000, 1_000, 2_500)
                 .setTargetBufferBytes(4 * 1024 * 1024)
@@ -109,6 +108,27 @@ public final class PlaybackService extends MediaSessionService implements Player
                     }
                 }).build();
         restoreQueue();
+    }
+
+    private final class StreamResolver implements ResolvingDataSource.Resolver {
+        private Uri track;
+        private int maxBitRate;
+
+        @Override public DataSpec resolveDataSpec(DataSpec spec) throws IOException {
+            Navidrome api = accountFor(spec.uri.getAuthority());
+            String id = spec.uri.getLastPathSegment();
+            if (api == null || id == null) throw new IOException("Conexión no disponible.");
+            // Keep the same representation when the extractor reopens an HTTP byte range.
+            if (!spec.uri.equals(track)) {
+                maxBitRate = dataUsage.streamBitRate();
+                track = spec.uri;
+            }
+            return spec.withUri(Uri.parse(api.stream(id, maxBitRate)));
+        }
+
+        @Override public Uri resolveReportedUri(Uri uri) {
+            return track;
+        }
     }
 
     @Override public MediaSession onGetSession(MediaSession.ControllerInfo controllerInfo) {

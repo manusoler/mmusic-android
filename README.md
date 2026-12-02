@@ -9,6 +9,8 @@ Cliente de Navidrome para Android 8.0 o posterior. Introduce la URL base del ser
 - Al volver a abrir la app puedes retomar la última cola, con la pista, el punto de escucha y el orden aleatorio guardados. La música se reanuda al pulsar Reproducir.
 - Pulsa el título del minirreproductor para abrir la barra de progreso, activar el modo aleatorio o saltar a otra pista desde la cola. Puedes pausar y saltar canciones desde la notificación de Android y la pantalla de bloqueo.
 
+En **Ajustes → Ahorro de datos** puedes limitar las descargas en redes medidas. La app conserva las portadas ya cargadas y solicita a Navidrome un máximo de 128 kb/s al abrir el audio. La velocidad efectiva depende de la transcodificación del servidor. El ajuste viene desactivado.
+
 ## Generar la APK
 
 Instala JDK 17 o 21 y el SDK de Android con la plataforma 35 y Build Tools 35.0.0. Abre el proyecto en Android Studio o indica dónde está el SDK mediante `ANDROID_HOME` o `sdk.dir` en `local.properties`.
