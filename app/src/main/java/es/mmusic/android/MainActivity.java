@@ -21,8 +21,10 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -47,8 +49,8 @@ import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -61,6 +63,7 @@ public final class MainActivity extends Activity {
     private static final int ACCENT = Color.rgb(201, 250, 121);
     private static final int ERROR = Color.rgb(255, 171, 158);
     private static final long CACHE_MS = 5 * 60_000L;
+    private static final int ALBUM_PREFETCH_ROWS = 8;
 
     private enum Section {
         ALBUMS("Álbumes"), ARTISTS("Artistas"), FAVORITES("Favoritas"), RANK("Más oídas"),
@@ -79,7 +82,9 @@ public final class MainActivity extends Activity {
     private final ExecutorService catalog = Executors.newFixedThreadPool(2);
     private final ExecutorService changes = Executors.newSingleThreadExecutor();
     private final ExecutorService artwork = Executors.newSingleThreadExecutor();
-    private final android.util.LruCache<Destination, Page> pages = new android.util.LruCache<>(12);
+    private final android.util.LruCache<Destination, Page> pages = new android.util.LruCache<>(12_000) {
+        @Override protected int sizeOf(Destination key, Page value) { return Math.max(1_000, value.items.size()); }
+    };
     private final android.util.LruCache<String, Bitmap> covers = new android.util.LruCache<>(3 * 1024 * 1024) {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getAllocationByteCount(); }
     };
@@ -91,7 +96,7 @@ public final class MainActivity extends Activity {
     private Destination destination;
     private Future<?> loadTask, artTask;
     private int loadGeneration;
-    private boolean started, setup, connecting, expanded, dragging, reloadOnStart;
+    private boolean started, setup, connecting, expanded, dragging, reloadOnStart, pageLoadFailed;
     private Page page;
     private Bitmap albumCover;
     private LinearLayout root, playerPanel;
@@ -234,7 +239,7 @@ public final class MainActivity extends Activity {
         if (cached != null && (allowCache || SystemClock.elapsedRealtime() - cached.loadedAt < CACHE_MS)) {
             showPage(cached);
         } else if (target.section == Section.SEARCH && target.id.isEmpty()) {
-            showPage(new Page(null, java.util.Collections.emptyList(), false, SystemClock.elapsedRealtime()));
+            showPage(new Page(null, Collections.emptyList(), false, SystemClock.elapsedRealtime()));
         } else {
             page = null;
             showLoading();
@@ -284,6 +289,7 @@ public final class MainActivity extends Activity {
                     if (loadGeneration != generation || isDestroyed()) return;
                     loadTask = null;
                     if (append) {
+                        pageLoadFailed = true;
                         updateMore();
                         toast(message);
                     } else {
@@ -338,7 +344,10 @@ public final class MainActivity extends Activity {
             rootBody.addView(description);
         }
         if (data.parent != null) addDetail(data.parent);
-        List<Navidrome.Item> playable = songs(data.items);
+        List<Navidrome.Item> playable = switch (destination.section) {
+            case ALBUM, FAVORITES, RANK, SEARCH -> songs(data.items);
+            default -> Collections.emptyList();
+        };
         if (!playable.isEmpty() && (destination.section == Section.ALBUM
                 || destination.section == Section.FAVORITES || destination.section == Section.RANK)) {
             LinearLayout actions = line();
@@ -367,16 +376,7 @@ public final class MainActivity extends Activity {
         list.setClipToPadding(false);
         list.setPadding(0, dp(5), 0, dp(4));
         if (destination.section == Section.ALBUMS) {
-            moreButton = button("Cargar más álbumes", false, () -> {
-                if (!page.more || loadTask != null) return;
-                updateMoreLoading();
-                load(true);
-            });
-            LinearLayout footer = column();
-            footer.setPadding(0, dp(7), 0, dp(7));
-            footer.addView(moreButton, new LinearLayout.LayoutParams(-1, dp(48)));
-            list.addFooterView(footer, null, false);
-            updateMore();
+            addAlbumPagination();
         }
         rows = new Rows(data.items);
         list.setAdapter(rows);
@@ -397,13 +397,40 @@ public final class MainActivity extends Activity {
 
     private TextView moreButton;
 
-    private void updateMoreLoading() {
+    private void addAlbumPagination() {
+        pageLoadFailed = false;
+        moreButton = button("Cargar más álbumes", false, this::loadMoreAlbums);
+        LinearLayout footer = column();
+        footer.setPadding(0, dp(7), 0, dp(7));
+        footer.addView(moreButton, new LinearLayout.LayoutParams(-1, dp(48)));
+        list.addFooterView(footer, null, false);
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            private int scrollState = SCROLL_STATE_IDLE;
+
+            @Override public void onScrollStateChanged(AbsListView view, int state) {
+                scrollState = state;
+            }
+
+            @Override public void onScroll(AbsListView view, int first, int visible, int total) {
+                if (view == list && scrollState != SCROLL_STATE_IDLE && !pageLoadFailed
+                        && visible > 0 && first + visible >= total - ALBUM_PREFETCH_ROWS) {
+                    loadMoreAlbums();
+                }
+            }
+        });
+        updateMore();
+    }
+
+    private void loadMoreAlbums() {
+        if (!page.more || loadTask != null) return;
+        pageLoadFailed = false;
         moreButton.setEnabled(false);
         moreButton.setText("Cargando…");
+        load(true);
     }
 
     private void updateMore() {
-        moreButton.setText("Cargar más álbumes");
+        moreButton.setText(pageLoadFailed ? "Reintentar" : "Cargar más álbumes");
         moreButton.setEnabled(true);
         moreButton.setVisibility(page.more ? View.VISIBLE : View.GONE);
     }
@@ -585,22 +612,56 @@ public final class MainActivity extends Activity {
         if (destination.section == Section.SEARCH) addSearchField();
 
         makePlayer();
-        LinearLayout tabs = line();
-        for (Section section : new Section[] {Section.ALBUMS, Section.ARTISTS, Section.FAVORITES, Section.RANK}) {
-            boolean active = destination.section == section
-                    || section == Section.ALBUMS && destination.section == Section.ALBUM
-                    || section == Section.ARTISTS && destination.section == Section.ARTIST;
-            TextView tab = button(section.label, active, () -> select(section));
-            tab.setTextSize(13);
-            tab.setPadding(dp(3), 0, dp(3), 0);
-            tab.setSelected(active);
-            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(46), 1);
-            if (tabs.getChildCount() > 0) placement.leftMargin = dp(4);
-            tabs.addView(tab, placement);
-        }
-        tabs.setPadding(0, dp(6), 0, dp(8));
-        root.addView(tabs);
+        addNavigation();
         updatePlayer();
+    }
+
+    private void addNavigation() {
+        LinearLayout tabs = line();
+        tabs.setBackground(round(SURFACE, 20));
+        tabs.setPadding(dp(4), dp(3), dp(4), dp(3));
+        addTab(tabs, Section.ALBUMS, R.drawable.ic_albums);
+        addTab(tabs, Section.ARTISTS, R.drawable.ic_artists);
+        addTab(tabs, Section.FAVORITES, R.drawable.ic_favorites);
+        addTab(tabs, Section.RANK, R.drawable.ic_rank);
+        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(64));
+        placement.topMargin = dp(7);
+        placement.bottomMargin = dp(8);
+        root.addView(tabs, placement);
+    }
+
+    private void addTab(LinearLayout tabs, Section section, int icon) {
+        boolean active = destination.section == section
+                || section == Section.ALBUMS && destination.section == Section.ALBUM
+                || section == Section.ARTISTS && destination.section == Section.ARTIST;
+        LinearLayout tab = column();
+        tab.setGravity(Gravity.CENTER);
+        tab.setBackground(touch(Color.TRANSPARENT, 15));
+        tab.setOnClickListener(v -> select(section));
+        tab.setFocusable(true);
+        tab.setSelected(active);
+        tab.setContentDescription(section.label);
+        tab.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(view, info);
+                info.setClassName(android.widget.Button.class.getName());
+            }
+        });
+
+        ImageView symbol = new ImageView(this);
+        symbol.setImageResource(icon);
+        symbol.setScaleType(ImageView.ScaleType.CENTER);
+        symbol.setImageTintList(ColorStateList.valueOf(active ? BACKGROUND : MUTED));
+        if (active) symbol.setBackground(round(ACCENT, 16));
+        symbol.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        tab.addView(symbol, new LinearLayout.LayoutParams(dp(54), dp(30)));
+
+        TextView caption = label(section.label, 12, active ? TEXT : MUTED);
+        caption.setGravity(Gravity.CENTER);
+        caption.setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
+        caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        tab.addView(caption, new LinearLayout.LayoutParams(-1, -2));
+        tabs.addView(tab, new LinearLayout.LayoutParams(0, -1, 1));
     }
 
     private void addSearchField() {
@@ -1092,10 +1153,14 @@ public final class MainActivity extends Activity {
     }
 
     private static String formatTime(long seconds) {
-        if (seconds >= 3_600) {
-            return String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3_600, seconds / 60 % 60, seconds % 60);
-        }
-        return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
+        long minutes = seconds / 60;
+        String remainder = twoDigits(seconds % 60);
+        if (minutes < 60) return minutes + ":" + remainder;
+        return minutes / 60 + ":" + twoDigits(minutes % 60) + ":" + remainder;
+    }
+
+    private static String twoDigits(long value) {
+        return value < 10 ? "0" + value : Long.toString(value);
     }
 
     private static String connectionError(Exception failure) {
