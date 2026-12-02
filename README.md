@@ -2,7 +2,7 @@
 
 Cliente de Navidrome para Android 8.0 o posterior. Introduce la URL base del servidor, incluido el prefijo si está detrás de un proxy (por ejemplo, `https://musica.ejemplo.com/navidrome`), y tus credenciales de Navidrome. Para un servidor en la red local puedes introducir su URL HTTP. La aplicación guarda la conexión cifrada con Android Keystore.
 
-- Navega por artistas y álbumes, o busca artistas, álbumes y canciones. La biblioteca de álbumes se abre en una cuadrícula de portadas. Usa **Lista** para cambiar a una vista compacta.
+- Navega por artistas y álbumes, o busca artistas, álbumes y canciones. La biblioteca de álbumes se abre en una cuadrícula de portadas. Usa **Lista** para cambiar a una vista compacta. **Buscar** actualiza los resultados al escribir y permite filtrar por canciones, álbumes o artistas para ver más coincidencias.
 - Pulsa el corazón de una canción para añadirla o quitarla de tus favoritas en Navidrome.
 - Reproduce un álbum o tus favoritas en orden o en modo aleatorio.
 - Abre **Más oídas** para consultar tus 50 canciones con más reproducciones según Navidrome. La aplicación comunica al servidor las reproducciones que superan la mitad de la canción o dos minutos, lo que suceda primero.

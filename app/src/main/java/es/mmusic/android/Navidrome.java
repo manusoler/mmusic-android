@@ -130,9 +130,14 @@ final class Navidrome {
         return request("getStarred2", "starred2").items;
     }
 
-    List<Item> search(String query, int count) throws IOException {
-        return request("search3", "searchResult3", "query", query, "artistCount", "" + count,
-                "albumCount", "" + count, "songCount", "" + count).items;
+    List<Item> search(String query, Kind kind, int offset, int count) throws IOException {
+        return request("search3", "searchResult3", "query", query,
+                "artistCount", Integer.toString(kind == null || kind == Kind.ARTIST ? count : 0),
+                "albumCount", Integer.toString(kind == null || kind == Kind.ALBUM ? count : 0),
+                "songCount", Integer.toString(kind == null || kind == Kind.SONG ? count : 0),
+                "artistOffset", Integer.toString(kind == Kind.ARTIST ? offset : 0),
+                "albumOffset", Integer.toString(kind == Kind.ALBUM ? offset : 0),
+                "songOffset", Integer.toString(kind == Kind.SONG ? offset : 0)).items;
     }
 
     List<Item> mostPlayed() throws IOException {

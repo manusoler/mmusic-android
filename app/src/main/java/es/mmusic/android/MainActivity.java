@@ -18,7 +18,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.InputFilter;
+import android.text.TextWatcher;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -70,7 +73,9 @@ public final class MainActivity extends Activity {
     private static final int ACCENT = Color.rgb(201, 250, 121);
     private static final int ERROR = Color.rgb(255, 171, 158);
     private static final long CACHE_MS = 5 * 60_000L;
-    private static final int ALBUM_PREFETCH_ITEMS = 8;
+    private static final int PREFETCH_ITEMS = 8;
+    private static final int SEARCH_DELAY_MS = 350;
+    private static final int SEARCH_PAGE = 30;
 
     private enum Section {
         ALBUMS("Álbumes"), ARTISTS("Artistas"), FAVORITES("Favoritas"), RANK("Más oídas"),
@@ -80,7 +85,24 @@ public final class MainActivity extends Activity {
         Section(String label) { this.label = label; }
     }
 
-    private record Destination(Section section, String id, String label) {}
+    private enum SearchFilter {
+        ALL("Todo", null), SONGS("Canciones", Navidrome.Kind.SONG),
+        ALBUMS("Álbumes", Navidrome.Kind.ALBUM), ARTISTS("Artistas", Navidrome.Kind.ARTIST);
+
+        final String label;
+        final Navidrome.Kind kind;
+
+        SearchFilter(String label, Navidrome.Kind kind) {
+            this.label = label;
+            this.kind = kind;
+        }
+    }
+
+    private record Destination(Section section, String id, String label, SearchFilter filter) {
+        Destination(Section section, String id, String label) {
+            this(section, id, label, SearchFilter.ALL);
+        }
+    }
     private record Page(Navidrome.Item parent, List<Navidrome.Item> items,
                         boolean more, long loadedAt) {}
     private record Scroll(int row, int top) {}
@@ -115,7 +137,10 @@ public final class MainActivity extends Activity {
     private Future<?> loadTask;
     private int loadGeneration;
     private boolean started, setup, connecting, expanded, dragging, reloadOnStart, pageLoadFailed;
-    private boolean gridAlbums, nearAlbumEnd;
+    private boolean gridAlbums, nearListEnd, searchScheduled;
+    private EditText searchInput;
+    private LinearLayout searchFilters, searchBody;
+    private final Runnable delayedSearch = this::runSearch;
     private Page page;
     private LinearLayout root, playerPanel;
     private TextView playerTitle, playerSubtitle, playToggle, playerPrevious, playerNext, shuffleToggle, time;
@@ -201,7 +226,8 @@ public final class MainActivity extends Activity {
         updateArtworkPolicy();
         if (queueDialog != null) queueDialog.dismiss();
         main.removeCallbacks(progress);
-        if (!setup && destination.section == Section.RANK && loadTask != null) {
+        if (!setup && (destination.section == Section.RANK && loadTask != null
+                || destination.section == Section.SEARCH && page == null && (searchScheduled || loadTask != null))) {
             cancelLoad();
             reloadOnStart = true;
         }
@@ -293,6 +319,7 @@ public final class MainActivity extends Activity {
         cancelLoad();
         reloadOnStart = false;
         pageLoadFailed = false;
+        searchBody = null;
         setup = false;
         destination = target;
         Page cached = pages.get(target);
@@ -333,6 +360,8 @@ public final class MainActivity extends Activity {
     }
 
     private void cancelLoad() {
+        main.removeCallbacks(delayedSearch);
+        searchScheduled = false;
         ++loadGeneration;
         if (loadTask != null) loadTask.cancel(true);
         loadTask = null;
@@ -371,7 +400,7 @@ public final class MainActivity extends Activity {
                         updateMore();
                         toast(message);
                     } else {
-                        screen();
+                        prepareResults();
                         message(message, false, () -> {
                             showLoading();
                             load(false);
@@ -386,37 +415,51 @@ public final class MainActivity extends Activity {
         Navidrome.Result detail = null;
         List<Navidrome.Item> data;
         boolean more = false;
+        int offset = previous == null ? 0 : previous.items.size();
         switch (target.section) {
             case ALBUMS -> {
-                int offset = previous == null ? 0 : previous.items.size();
                 data = account.albums(offset);
                 more = data.size() == Navidrome.ALBUM_PAGE;
-                if (previous != null) {
-                    ArrayList<Navidrome.Item> combined = new ArrayList<>(previous.items);
-                    combined.addAll(data);
-                    data = combined;
-                }
             }
             case ARTISTS -> data = account.artists();
             case FAVORITES -> data = account.favorites();
             case RANK -> data = account.mostPlayed();
-            case SEARCH -> data = account.search(target.id, 30);
+            case SEARCH -> {
+                boolean filtered = target.filter.kind != null;
+                data = account.search(target.id, target.filter.kind, offset, filtered ? SEARCH_PAGE : 12);
+                more = filtered && data.size() == SEARCH_PAGE;
+            }
             case ARTIST -> { detail = account.artist(target.id); data = detail.items; }
             case ALBUM -> { detail = account.album(target.id); data = detail.items; }
             default -> throw new AssertionError(target.section);
         }
+        if (previous != null) {
+            ArrayList<Navidrome.Item> combined = new ArrayList<>(previous.items);
+            combined.addAll(data);
+            data = combined;
+        }
         return new Page(detail == null ? null : detail.parent, data, more, SystemClock.elapsedRealtime());
     }
 
+    private void prepareResults() {
+        if (destination.section == Section.SEARCH && searchBody != null) {
+            searchBody.removeAllViews();
+            list = null;
+            rows = null;
+        } else {
+            screen();
+        }
+    }
+
     private void showLoading() {
-        screen();
+        prepareResults();
         message(destination.section == Section.RANK
                 ? "Consultando el historial de reproducción…" : "Cargando…", true, null);
     }
 
     private void showPage(Page data) {
         page = data;
-        screen();
+        prepareResults();
         if (destination.section == Section.RANK) {
             TextView description = label("Tus 50 canciones con más reproducciones", 14, MUTED);
             rootBody.addView(description);
@@ -461,8 +504,9 @@ public final class MainActivity extends Activity {
             if (position >= rows.items.size()) return;
             Navidrome.Item item = rows.items.get(position);
             if (item.kind == Navidrome.Kind.SONG) {
-                int index = playable.indexOf(item);
-                if (index >= 0) play(playable, index, false);
+                List<Navidrome.Item> queue = destination.section == Section.SEARCH ? songs(rows.items) : playable;
+                int index = queue.indexOf(item);
+                if (index >= 0) play(queue, index, false);
             } else {
                 open(item);
             }
@@ -476,7 +520,7 @@ public final class MainActivity extends Activity {
             });
         }
         rootBody.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
-        if (destination.section == Section.ALBUMS) addAlbumPagination();
+        if (destination.section == Section.ALBUMS || data.more) addPagination();
     }
 
     private ListView makeCatalogList() {
@@ -497,9 +541,9 @@ public final class MainActivity extends Activity {
 
     private TextView moreButton;
 
-    private void addAlbumPagination() {
-        nearAlbumEnd = false;
-        moreButton = button("Cargar más álbumes", false, this::loadMoreAlbums);
+    private void addPagination() {
+        nearListEnd = false;
+        moreButton = button("Cargar más", false, this::loadMore);
         LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(44));
         placement.topMargin = dp(4);
         rootBody.addView(moreButton, placement);
@@ -514,21 +558,21 @@ public final class MainActivity extends Activity {
             @Override public void onScroll(AbsListView view, int first, int visible, int total) {
                 if (view != list || visible == 0) return;
                 int remaining = total - first - visible;
-                if (remaining <= ALBUM_PREFETCH_ITEMS && !nearAlbumEnd) {
-                    nearAlbumEnd = true;
+                if (remaining <= PREFETCH_ITEMS && !nearListEnd) {
+                    nearListEnd = true;
                     updateMore();
-                } else if (remaining > ALBUM_PREFETCH_ITEMS * 2 && nearAlbumEnd) {
-                    nearAlbumEnd = false;
+                } else if (remaining > PREFETCH_ITEMS * 2 && nearListEnd) {
+                    nearListEnd = false;
                     updateMore();
                 }
-                if (scrollState != SCROLL_STATE_IDLE && !pageLoadFailed && remaining <= ALBUM_PREFETCH_ITEMS) {
-                    loadMoreAlbums();
+                if (scrollState != SCROLL_STATE_IDLE && !pageLoadFailed && remaining <= PREFETCH_ITEMS) {
+                    loadMore();
                 }
             }
         });
     }
 
-    private void loadMoreAlbums() {
+    private void loadMore() {
         if (!page.more || loadTask != null) return;
         pageLoadFailed = false;
         load(true);
@@ -537,9 +581,9 @@ public final class MainActivity extends Activity {
 
     private void updateMore() {
         boolean loading = loadTask != null;
-        moreButton.setText(loading ? "Cargando…" : pageLoadFailed ? "Reintentar" : "Cargar más álbumes");
+        moreButton.setText(loading ? "Cargando…" : pageLoadFailed ? "Reintentar" : "Cargar más");
         moreButton.setEnabled(!loading);
-        moreButton.setVisibility(page.more && (nearAlbumEnd || pageLoadFailed || loading) ? View.VISIBLE : View.GONE);
+        moreButton.setVisibility(page.more && (nearListEnd || pageLoadFailed || loading) ? View.VISIBLE : View.GONE);
     }
 
     private void addDetail(Navidrome.Item item) {
@@ -675,6 +719,7 @@ public final class MainActivity extends Activity {
         createRoot();
         list = null;
         rows = null;
+        searchBody = null;
         dragging = false;
         boolean detail = destination.section == Section.ALBUM || destination.section == Section.ARTIST;
         LinearLayout header = line();
@@ -693,6 +738,11 @@ public final class MainActivity extends Activity {
             header.addView(button("Buscar", false, () -> {
                 history.push(destination);
                 navigate(new Destination(Section.SEARCH, "", "Buscar"), true);
+                EditText query = searchInput;
+                if (query.requestFocus()) query.post(() -> {
+                    if (query.isAttachedToWindow()) getSystemService(InputMethodManager.class)
+                            .showSoftInput(query, InputMethodManager.SHOW_IMPLICIT);
+                });
             }), new LinearLayout.LayoutParams(-2, dp(44)));
         }
         header.addView(control("⚙", "Ajustes", this::showSettings),
@@ -718,7 +768,12 @@ public final class MainActivity extends Activity {
             rootBody.addView(heading);
         }
 
-        if (destination.section == Section.SEARCH) addSearchField();
+        if (destination.section == Section.SEARCH) {
+            addSearchField();
+            searchBody = column();
+            rootBody.addView(searchBody, new LinearLayout.LayoutParams(-1, 0, 1));
+            rootBody = searchBody;
+        }
 
         makePlayer();
         addNavigation();
@@ -775,25 +830,101 @@ public final class MainActivity extends Activity {
 
     private void addSearchField() {
         LinearLayout search = line();
-        EditText query = input("Artista, álbum o canción", InputType.TYPE_CLASS_TEXT, destination.id);
+        searchInput = input("Artista, álbum o canción", InputType.TYPE_CLASS_TEXT, destination.id);
+        EditText query = searchInput;
+        query.setSelection(query.length());
+        query.setFilters(new InputFilter[] {new InputFilter.LengthFilter(160)});
         query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         search.addView(query, new LinearLayout.LayoutParams(0, dp(52), 1));
-        Runnable submit = () -> {
-            String term = query.getText().toString().trim();
-            if (term.isEmpty()) return;
-            ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE))
-                    .hideSoftInputFromWindow(query.getWindowToken(), 0);
-            navigate(new Destination(Section.SEARCH, term, "Buscar"), true);
-        };
         query.setOnEditorActionListener((view, action, event) -> {
             if (action != EditorInfo.IME_ACTION_SEARCH) return false;
-            submit.run();
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(query.getWindowToken(), 0);
+            requestSearch(query.getText().toString(), destination.filter, true);
             return true;
         });
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(48));
-        params.leftMargin = dp(8);
-        search.addView(button("Buscar", true, submit), params);
+        TextView clear = control("×", "Borrar búsqueda", () -> {
+            query.setText("");
+            if (query.requestFocus()) getSystemService(InputMethodManager.class)
+                    .showSoftInput(query, InputMethodManager.SHOW_IMPLICIT);
+        });
+        clear.setVisibility(query.length() == 0 ? View.INVISIBLE : View.VISIBLE);
+        search.addView(clear, new LinearLayout.LayoutParams(dp(48), dp(48)));
         rootBody.addView(search);
+
+        searchFilters = line();
+        searchFilters.setPadding(0, dp(7), 0, dp(3));
+        for (SearchFilter filter : SearchFilter.values()) {
+            TextView choice = button(filter.label, false,
+                    () -> requestSearch(query.getText().toString(), filter, true));
+            choice.setTextSize(13);
+            choice.setPadding(dp(2), 0, dp(2), 0);
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(46), 1);
+            if (searchFilters.getChildCount() != 0) placement.leftMargin = dp(4);
+            searchFilters.addView(choice, placement);
+        }
+        rootBody.addView(searchFilters);
+        updateSearchFilters();
+        query.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                clear.setVisibility(text.length() == 0 ? View.INVISIBLE : View.VISIBLE);
+                if (query == searchInput && searchBody != null) {
+                    requestSearch(text.toString(), destination.filter, false);
+                }
+            }
+            @Override public void afterTextChanged(Editable text) {}
+        });
+    }
+
+    private void updateSearchFilters() {
+        SearchFilter[] filters = SearchFilter.values();
+        for (int i = 0; i < filters.length; i++) {
+            TextView choice = (TextView) searchFilters.getChildAt(i);
+            boolean selected = filters[i] == destination.filter;
+            choice.setSelected(selected);
+            choice.setTextColor(selected ? BACKGROUND : TEXT);
+            choice.setBackground(touch(selected ? ACCENT : SURFACE, 9));
+        }
+    }
+
+    private void requestSearch(String text, SearchFilter filter, boolean immediate) {
+        String term = text.trim();
+        Destination target = new Destination(Section.SEARCH, term, Section.SEARCH.label, filter);
+        if (target.equals(destination)) {
+            if (immediate && page == null && loadTask == null && !term.isEmpty()) runSearch();
+            return;
+        }
+        rememberScroll();
+        cancelLoad();
+        pageLoadFailed = false;
+        destination = target;
+        updateSearchFilters();
+        Page cached = pages.get(target);
+        if (cached != null && SystemClock.elapsedRealtime() - cached.loadedAt < CACHE_MS) {
+            showPage(cached);
+        } else if (term.isEmpty()) {
+            showPage(new Page(null, Collections.emptyList(), false, SystemClock.elapsedRealtime()));
+        } else {
+            page = null;
+            if (!immediate && term.codePointCount(0, term.length()) < 2) {
+                prepareResults();
+                message("Escribe al menos dos caracteres o pulsa Buscar.", false, null);
+                return;
+            }
+            if (immediate) {
+                runSearch();
+            } else {
+                prepareResults();
+                searchScheduled = true;
+                main.postDelayed(delayedSearch, SEARCH_DELAY_MS);
+            }
+        }
+    }
+
+    private void runSearch() {
+        if (!started || setup || destination.section != Section.SEARCH || destination.id.isEmpty()) return;
+        showLoading();
+        load(false);
     }
 
     private void showSettings() {
@@ -829,6 +960,8 @@ public final class MainActivity extends Activity {
 
     private void showSetup(String initialMessage) {
         setup = true;
+        searchBody = null;
+        searchInput = null;
         playerPanel = null;
         main.removeCallbacks(progress);
         createRoot();
