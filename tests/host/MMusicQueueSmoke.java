@@ -1,0 +1,44 @@
+package es.mmusic.android;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+
+public final class MMusicQueueSmoke {
+    public static void main(String[] args) throws Exception {
+        Path directory = Files.createTempDirectory("mmusic-queue-smoke");
+        QueueStore store = new QueueStore(directory);
+        require(store.load("account") == null, "empty store");
+
+        List<QueueStore.Track> tracks = List.of(
+                new QueueStore.Track("uno", "La canción", "Björk", "Álbum"),
+                new QueueStore.Track("dos", "La segunda", "Björk", "Álbum"));
+        QueueStore.Cursor first = new QueueStore.Cursor("v1", 0, 0, false, false, 0, 1, false);
+        store.save(new QueueStore.Queue("account", tracks, new int[] {1, 0}, first));
+        QueueStore.Cursor resumed = new QueueStore.Cursor("v1", 1, 45_123, true, false, 40_123, 123, true);
+        store.saveCursor(resumed);
+        QueueStore.Queue saved = store.load("account");
+        require(saved.tracks().equals(tracks), "full unicode queue");
+        require(saved.cursor().equals(resumed), "seek and scrobble cursor state");
+        require(Arrays.equals(saved.shuffleOrder(), new int[] {1, 0}), "shuffle order");
+        require(store.load("other account") == null, "isolation by account");
+
+        QueueStore.Cursor replaced = new QueueStore.Cursor("v2", 0, 11_000, false, false, 0, 2, false);
+        store.save(new QueueStore.Queue("account", tracks, new int[] {0, 1}, replaced));
+        require(store.load("account").cursor().equals(replaced), "ignores cursor from previous playlist");
+        Files.writeString(directory.resolve("queue-position.bin"), "truncated");
+        require(store.load("account").cursor().equals(replaced), "fallback after corrupted checkpoint");
+        store.clear();
+        require(store.load("account") == null, "clear removes snapshot");
+        try (var files = Files.list(directory)) {
+            require(files.findAny().isEmpty(), "no temporary files");
+        }
+        Files.delete(directory);
+        System.out.println("OK — queue snapshots, position, shuffle, account separation and corrupted checkpoints.");
+    }
+
+    private static void require(boolean valid, String label) {
+        if (!valid) throw new AssertionError(label);
+    }
+}

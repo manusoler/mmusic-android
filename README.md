@@ -24,6 +24,10 @@ En Windows usa `gradlew.bat :app:assembleDebug`. La primera compilación descarg
 
 Para distribuir una versión optimizada, genera una APK de tipo `release` y fírmala con tu propia clave. Esta variante activa la reducción de código y recursos.
 
+## Comprobaciones sin Android
+
+Ejecuta `./tests/check-core.sh` con un JDK 17 o posterior. Las pruebas usan respuestas HTTP simuladas y comprueban la autenticación, las consultas a Navidrome, la paginación, los límites de descarga de portadas y el guardado y orden de la cola. La interfaz, Media3 y el consumo en un dispositivo se comprueban al ejecutar la APK.
+
 ## Rendimiento
 
 La interfaz usa vistas nativas recicladas. El catálogo carga álbumes de 60 en 60, solicita la página siguiente cerca del final de la lista y limita el tamaño de la caché de navegación. Las páginas nuevas amplían la lista existente y descartan identificadores de álbum o pista repetidos. Si falla la red, el botón de reintento permite continuar desde la página actual. La clasificación consulta por páginas los contadores de reproducción al abrir **Más oídas** y conserva solo la página activa y las primeras 50 canciones durante el cálculo. La consulta se cancela al salir de la vista. Las portadas aparecen en los álbumes visibles y se solicitan al tamaño requerido por la interfaz. Se descargan como máximo dos a la vez, con un límite de 512 KiB por respuesta y una caché de imágenes de 4 MiB. Si sales de la pantalla, se cancelan las solicitudes de sus portadas.

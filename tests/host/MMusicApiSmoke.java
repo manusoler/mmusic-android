@@ -1,0 +1,164 @@
+package es.mmusic.android;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLDecoder;
+import java.net.URLStreamHandler;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+
+public final class MMusicApiSmoke {
+    private static final List<Integer> OFFSETS = new ArrayList<>();
+    private static final List<String> METHODS = new ArrayList<>();
+    private static final String SECRET = "señal & cifra";
+    private static final String HEADER = "<subsonic-response xmlns='http://subsonic.org/restapi' status='ok'>";
+
+    public static void main(String[] args) throws Exception {
+        URL.setURLStreamHandlerFactory(protocol -> !"http".equals(protocol) ? null : new URLStreamHandler() {
+            @Override protected HttpURLConnection openConnection(URL url) {
+                return new HttpURLConnection(url) {
+                    @Override public int getResponseCode() { return 200; }
+                    @Override public void connect() {}
+                    @Override public void disconnect() {}
+                    @Override public boolean usingProxy() { return false; }
+                    @Override public ByteArrayInputStream getInputStream() throws IOException {
+                        return bytes(answer(url));
+                    }
+                };
+            }
+        });
+
+        Navidrome api = new Navidrome(" http://127.0.0.1:4533/music/rest/ ", " Mix + User ", SECRET);
+        require(api.server.equals("http://127.0.0.1:4533/music"), "proxy prefix");
+        require(api.identity.equals(new Navidrome(api.server, api.user, "new secret").identity), "stable identity");
+        try {
+            new Navidrome("http://name:pass@example.org", "user", "secret");
+            throw new AssertionError("URL userinfo accepted");
+        } catch (IllegalArgumentException expected) {}
+        api.ping();
+        require(!api.stream("a/b+ c", 0).equals(api.stream("a/b+ c", 0)), "fresh salt");
+        require(query(new URL(api.stream("a/b+ c", 0))).get("id").equals("a/b+ c"), "encoded track id");
+        require(!query(new URL(api.stream("a/b+ c", 0))).containsKey("maxBitRate"), "automatic bitrate by default");
+        require(query(new URL(api.stream("a/b+ c", 128))).get("maxBitRate").equals("128"), "metered bitrate");
+
+        require(api.artists().get(0).name.equals("Björk & friends"), "artist groups and XML entities");
+        require(api.artist("ar0").items.get(0).name.equals("Álbum"), "artist albums");
+        for (Navidrome.AlbumOrder order : Navidrome.AlbumOrder.values()) {
+            require(api.albums(order, 60).get(0).name.equals(order.apiValue), "album order and page");
+        }
+        require(Navidrome.AlbumOrder.read("") == Navidrome.AlbumOrder.TITLE, "legacy album navigation");
+        List<Navidrome.Item> album = api.album("a0").items;
+        require(album.get(0).id.equals("first") && album.get(1).id.equals("second")
+                && album.get(2).id.equals("third"), "album disc and track order");
+        require(api.favorites().get(0).starred, "favorite timestamp");
+        require(api.search("pista bonita elé", null, 0, 12).size() == 3, "search artist, album and track");
+        require(api.search("pista bonita elé", Navidrome.Kind.ARTIST, 30, 30).get(0).kind == Navidrome.Kind.ARTIST, "artist-only paging");
+        require(api.search("pista bonita elé", Navidrome.Kind.ALBUM, 30, 30).get(0).kind == Navidrome.Kind.ALBUM, "album-only paging");
+        require(api.search("pista bonita elé", Navidrome.Kind.SONG, 30, 30).get(0).kind == Navidrome.Kind.SONG, "song-only paging");
+        List<Navidrome.Item> ranked = api.mostPlayed();
+        require(OFFSETS.equals(List.of(0, 100, 200, 300, 360)), "ranking respects server page cap");
+        require(ranked.size() == 50 && ranked.get(0).id.equals("359")
+                && ranked.get(49).id.equals("310"), "rank matches full paginated catalog");
+        api.star("song", true);
+        api.star("song", false);
+        api.scrobble("song", 1234567);
+        require(METHODS.containsAll(List.of("star", "unstar", "scrobble")), "writes use Navidrome endpoints");
+
+        expectXmlError("<subsonic-response status='failed'><error code='40'/></subsonic-response>", "contraseña");
+        expectXmlError("<!DOCTYPE x [<!ENTITY file SYSTEM 'file:///etc/hostname'>]><subsonic-response status='ok'>&file;</subsonic-response>", "formato");
+        expectXmlError("<html/>", "formato");
+        System.out.println("OK — authentication, proxy URL, artist and album navigation, search, favorites, full ranking, scrobble and invalid XML.");
+    }
+
+    private static String answer(URL url) throws IOException {
+        require(url.getPath().startsWith("/music/rest/"), "base URL prefix retained");
+        String method = url.getPath().substring("/music/rest/".length()).replace(".view", "");
+        METHODS.add(method);
+        Map<String, String> params = query(url);
+        require(params.get("u").equals("Mix + User") && params.get("f").equals("xml"), "encoded user and response format");
+        try {
+            String expected = HexFormat.of().formatHex(MessageDigest.getInstance("MD5")
+                    .digest((SECRET + params.get("s")).getBytes(StandardCharsets.UTF_8)));
+            require(expected.equals(params.get("t")) && !params.containsKey("p"), "salted Subsonic token");
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new AssertionError(e);
+        }
+        String body = switch (method) {
+            case "ping", "star", "unstar" -> "";
+            case "scrobble" -> {
+                require(params.get("time").equals("1234567") && params.get("submission").equals("true"), "scrobble params");
+                yield "";
+            }
+            case "getArtists" -> "<artists><index name='B'><artist id='ar0' name='Björk &amp; friends'/></index></artists>";
+            case "getArtist" -> "<artist id='ar0' name='Björk'><album id='a0' name='Álbum'/></artist>";
+            case "getAlbumList2" -> {
+                require(params.get("size").equals("60") && params.get("offset").equals("60"), "album pagination params");
+                yield "<albumList2><album id='a0' name='" + params.get("type") + "'/></albumList2>";
+            }
+            case "getAlbum" -> "<album id='a0'><song id='third' discNumber='2' track='1'/>"
+                    + "<song id='second' track='2'/><song id='first' track='1'/></album>";
+            case "getStarred2" -> "<starred2><song id='song' starred='2026-01-01T00:00:00Z'/></starred2>";
+            case "search3" -> search(params);
+            default -> throw new AssertionError(method);
+        };
+        return HEADER + body + "</subsonic-response>";
+    }
+
+    private static String search(Map<String, String> params) {
+        if (!params.get("query").isEmpty()) {
+            require(params.get("query").equals("pista bonita elé"), "encoded search term");
+            StringBuilder results = new StringBuilder("<searchResult3>");
+            boolean all = params.get("artistCount").equals("12");
+            for (String kind : List.of("artist", "album", "song")) {
+                String count = params.get(kind + "Count");
+                String offset = params.get(kind + "Offset");
+                if (all) require(count.equals("12") && offset.equals("0"), "bounded preview");
+                else require((count.equals("30") && offset.equals("30"))
+                        || (count.equals("0") && offset.equals("0")), "offset applies to selected type");
+                if (!count.equals("0")) results.append('<').append(kind).append(" id='match'/>");
+            }
+            return results.append("</searchResult3>").toString();
+        }
+        int offset = Integer.parseInt(params.get("songOffset"));
+        OFFSETS.add(offset);
+        require(params.get("artistCount").equals("0") && params.get("albumCount").equals("0"), "ranking requests tracks only");
+        StringBuilder xml = new StringBuilder("<searchResult3>");
+        for (int i = offset; i < Math.min(offset + 100, 360); i++) {
+            xml.append("<song id='").append(i).append("' playCount='").append(i).append("'/>");
+        }
+        return xml.append("</searchResult3>").toString();
+    }
+
+    private static Map<String, String> query(URL url) {
+        Map<String, String> parameters = new HashMap<>();
+        for (String part : url.getQuery().split("&")) {
+            String[] pair = part.split("=", 2);
+            parameters.put(pair[0], URLDecoder.decode(pair[1], StandardCharsets.UTF_8));
+        }
+        return parameters;
+    }
+
+    private static void expectXmlError(String text, String message) throws Exception {
+        try {
+            Navidrome.parse(bytes(text), "");
+            throw new AssertionError("XML accepted: " + text);
+        } catch (Navidrome.ApiException expected) {
+            require(expected.getMessage().contains(message), expected.getMessage());
+        }
+    }
+
+    private static ByteArrayInputStream bytes(String value) {
+        return new ByteArrayInputStream(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void require(boolean valid, String description) {
+        if (!valid) throw new AssertionError(description);
+    }
+}
