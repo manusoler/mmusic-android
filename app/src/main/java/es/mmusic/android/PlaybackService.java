@@ -235,7 +235,8 @@ public final class PlaybackService extends MediaSessionService implements Player
             }
         }
         if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_POSITION_DISCONTINUITY,
-                Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
+                Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED,
+                Player.EVENT_IS_PLAYING_CHANGED,
                 Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
             checkpoint();
         }
@@ -275,6 +276,7 @@ public final class PlaybackService extends MediaSessionService implements Player
             player.setMediaItems(items, index, cursor.ended() ? 0 : cursor.position());
             player.setShuffleOrder(new ShuffleOrder.DefaultShuffleOrder(saved.shuffleOrder(), System.nanoTime()));
             player.setShuffleModeEnabled(cursor.shuffled());
+            player.setRepeatMode(cursor.repeatMode());
             queueRevision = cursor.revision();
             lastCursor = cursor;
             if (!cursor.ended()) {
@@ -352,7 +354,8 @@ public final class PlaybackService extends MediaSessionService implements Player
     private QueueStore.Cursor playbackCursor() {
         return new QueueStore.Cursor(queueRevision, player.getCurrentMediaItemIndex(),
                 Math.max(0, player.getCurrentPosition()), player.getShuffleModeEnabled(),
-                player.getPlaybackState() == Player.STATE_ENDED, accumulated, startedAt, reported);
+                player.getPlaybackState() == Player.STATE_ENDED, accumulated, startedAt, reported,
+                player.getRepeatMode());
     }
 
     private void saveElapsed() {

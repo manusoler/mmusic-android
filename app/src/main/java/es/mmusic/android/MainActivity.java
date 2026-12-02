@@ -157,7 +157,7 @@ public final class MainActivity extends Activity {
     private Page page;
     private LinearLayout root, playerPanel;
     private AlbumArtwork.CoverView playerCover;
-    private TextView playerTitle, playerSubtitle, playToggle, playerPrevious, playerNext, shuffleToggle, time;
+    private TextView playerTitle, playerSubtitle, playToggle, playerPrevious, playerNext, shuffleToggle, repeatToggle, time;
     private LinearLayout seekPanel;
     private SeekBar seek;
     private AbsListView list;
@@ -1370,20 +1370,43 @@ public final class MainActivity extends Activity {
             }
         });
         seekPanel.addView(seek, new LinearLayout.LayoutParams(-1, dp(40)));
-        LinearLayout controls = line();
         time = label("", 13, MUTED);
-        time.setPadding(dp(6), 0, 0, 0);
-        controls.addView(time, new LinearLayout.LayoutParams(0, -2, 1));
-        shuffleToggle = button("Aleatorio", false, () -> {
+        time.setGravity(Gravity.END);
+        time.setPadding(dp(6), 0, dp(7), dp(3));
+        seekPanel.addView(time, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout controls = line();
+        shuffleToggle = addPlaybackAction(controls, "Aleatorio", () -> {
             if (controller != null) controller.setShuffleModeEnabled(!controller.getShuffleModeEnabled());
         });
-        controls.addView(shuffleToggle, new LinearLayout.LayoutParams(-2, dp(44)));
-        LinearLayout.LayoutParams queueButton = new LinearLayout.LayoutParams(-2, dp(44));
-        queueButton.leftMargin = dp(6);
-        controls.addView(button("Cola", false, this::showQueue), queueButton);
+        repeatToggle = addPlaybackAction(controls, "Repetir", this::showRepeatModes);
+        addPlaybackAction(controls, "Cola", this::showQueue);
         seekPanel.addView(controls);
         playerPanel.addView(seekPanel);
         root.addView(playerPanel);
+    }
+
+    private TextView addPlaybackAction(LinearLayout controls, String title, Runnable action) {
+        TextView view = button(title, false, action);
+        view.setTextSize(13);
+        view.setPadding(dp(3), 0, dp(3), 0);
+        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(46), 1);
+        if (controls.getChildCount() != 0) placement.leftMargin = dp(4);
+        controls.addView(view, placement);
+        return view;
+    }
+
+    private void showRepeatModes() {
+        MediaController player = controller;
+        if (player == null) return;
+        String[] options = {"Desactivado", "La canción actual", "Toda la cola"};
+        new AlertDialog.Builder(this).setTitle("Repetir")
+                .setSingleChoiceItems(options, player.getRepeatMode(), (dialog, mode) -> {
+                    if (controller == player) player.setRepeatMode(mode);
+                    dialog.dismiss();
+                })
+                .setNegativeButton("Cerrar", null)
+                .show();
     }
 
     private void togglePlayback() {
@@ -1431,6 +1454,19 @@ public final class MainActivity extends Activity {
         shuffleToggle.setSelected(shuffled);
         shuffleToggle.setContentDescription(shuffled ? "Desactivar el modo aleatorio" : "Activar el modo aleatorio");
         shuffleToggle.setTextColor(shuffled ? ACCENT : TEXT);
+        int repeat = controller.getRepeatMode();
+        repeatToggle.setSelected(repeat != Player.REPEAT_MODE_OFF);
+        repeatToggle.setTextColor(repeat == Player.REPEAT_MODE_OFF ? TEXT : ACCENT);
+        repeatToggle.setText(switch (repeat) {
+            case Player.REPEAT_MODE_ONE -> "Repetir 1";
+            case Player.REPEAT_MODE_ALL -> "Repetir todo";
+            default -> "Repetir";
+        });
+        repeatToggle.setContentDescription(switch (repeat) {
+            case Player.REPEAT_MODE_ONE -> "Repetir la canción actual. Cambiar modo.";
+            case Player.REPEAT_MODE_ALL -> "Repetir toda la cola. Cambiar modo.";
+            default -> "Repetición desactivada. Cambiar modo.";
+        });
         seekPanel.setVisibility(expanded ? View.VISIBLE : View.GONE);
         seek.setEnabled(controller.isCurrentMediaItemSeekable() && controller.getDuration() > 0);
         updateProgress();

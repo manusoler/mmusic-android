@@ -15,46 +15,50 @@ public final class MMusicQueueSmoke {
         List<QueueStore.Track> tracks = List.of(
                 new QueueStore.Track("uno", "La canción", "Björk", "Álbum", "portada + única"),
                 new QueueStore.Track("dos", "La segunda", "Björk", "Álbum", ""));
-        QueueStore.Cursor first = new QueueStore.Cursor("v1", 0, 0, false, false, 0, 1, false);
+        QueueStore.Cursor first = new QueueStore.Cursor("v1", 0, 0, false, false, 0, 1, false, 0);
         store.save(new QueueStore.Queue("account", tracks, new int[] {1, 0}, first));
-        QueueStore.Cursor resumed = new QueueStore.Cursor("v1", 1, 45_123, true, false, 40_123, 123, true);
+        QueueStore.Cursor resumed = new QueueStore.Cursor("v1", 1, 45_123, true, false, 40_123, 123, true, 1);
         store.saveCursor(resumed);
         QueueStore.Queue saved = store.load("account");
         require(saved.tracks().equals(tracks), "full unicode queue");
-        require(saved.cursor().equals(resumed), "seek and scrobble cursor state");
+        require(saved.cursor().equals(resumed), "seek, repeat and scrobble cursor state");
         require(Arrays.equals(saved.shuffleOrder(), new int[] {1, 0}), "shuffle order");
         require(store.load("other account") == null, "isolation by account");
 
-        QueueStore.Cursor replaced = new QueueStore.Cursor("v2", 0, 11_000, false, false, 0, 2, false);
+        QueueStore.Cursor replaced = new QueueStore.Cursor("v2", 0, 11_000, false, false, 0, 2, false, 2);
         store.save(new QueueStore.Queue("account", tracks, new int[] {0, 1}, replaced));
         require(store.load("account").cursor().equals(replaced), "ignores cursor from previous playlist");
         Files.writeString(directory.resolve("queue-position.bin"), "truncated");
         require(store.load("account").cursor().equals(replaced), "fallback after corrupted checkpoint");
-        try (DataOutputStream old = new DataOutputStream(Files.newOutputStream(directory.resolve("queue.bin")))) {
-            old.writeInt(1);
-            old.writeUTF("account");
-            old.writeUTF("old");
-            old.writeInt(0);
-            old.writeLong(321);
-            old.writeBoolean(false);
-            old.writeBoolean(false);
-            old.writeLong(0);
-            old.writeLong(1);
-            old.writeBoolean(false);
-            old.writeInt(1);
-            for (String value : List.of("track", "Title", "Artist", "Album")) old.writeUTF(value);
-            old.writeInt(0);
+        for (int version = 1; version <= 2; version++) {
+            try (DataOutputStream old = new DataOutputStream(Files.newOutputStream(directory.resolve("queue.bin")))) {
+                old.writeInt(version);
+                old.writeUTF("account");
+                old.writeUTF("old");
+                old.writeInt(0);
+                old.writeLong(321);
+                old.writeBoolean(false);
+                old.writeBoolean(false);
+                old.writeLong(0);
+                old.writeLong(1);
+                old.writeBoolean(false);
+                old.writeInt(1);
+                for (String value : List.of("track", "Title", "Artist", "Album")) old.writeUTF(value);
+                if (version == 2) old.writeUTF("cover");
+                old.writeInt(0);
+            }
+            QueueStore.Queue legacy = store.load("account");
+            require(legacy.cursor().position() == 321 && legacy.cursor().repeatMode() == 0
+                    && legacy.tracks().get(0).cover().equals(version == 2 ? "cover" : ""),
+                    "restores queues created before repeat mode was stored");
         }
-        QueueStore.Queue legacy = store.load("account");
-        require(legacy.cursor().position() == 321 && legacy.tracks().get(0).cover().isEmpty(),
-                "restores queues created before artwork was stored");
         store.clear();
         require(store.load("account") == null, "clear removes snapshot");
         try (var files = Files.list(directory)) {
             require(files.findAny().isEmpty(), "no temporary files");
         }
         Files.delete(directory);
-        System.out.println("OK — queue snapshots, position, shuffle, account separation and corrupted checkpoints.");
+        System.out.println("OK — queue snapshots, position, shuffle, repeat, account separation and corrupted checkpoints.");
     }
 
     private static void require(boolean valid, String label) {

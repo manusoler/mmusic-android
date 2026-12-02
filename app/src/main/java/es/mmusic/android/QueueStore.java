@@ -13,8 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class QueueStore {
-    private static final int QUEUE_FORMAT = 2;
-    private static final int CURSOR_FORMAT = 1;
+    private static final int QUEUE_FORMAT = 3;
+    private static final int CURSOR_FORMAT = 2;
     private static final int MAX_TRACKS = 100_000;
     private final Path queueFile;
     private final Path cursorFile;
@@ -22,7 +22,7 @@ final class QueueStore {
     record Track(String id, String title, String artist, String album, String cover) {}
 
     record Cursor(String revision, int index, long position, boolean shuffled, boolean ended,
-                  long listened, long startedAt, boolean reported) {}
+                  long listened, long startedAt, boolean reported, int repeatMode) {}
 
     record Queue(String account, List<Track> tracks, int[] shuffleOrder, Cursor cursor) {}
 
@@ -34,8 +34,8 @@ final class QueueStore {
     Queue load(String account) throws IOException {
         try (DataInputStream input = input(queueFile)) {
             int format = input.readInt();
-            if ((format != 1 && format != QUEUE_FORMAT) || !account.equals(input.readUTF())) return null;
-            Cursor initial = readCursor(input);
+            if (format < 1 || format > QUEUE_FORMAT || !account.equals(input.readUTF())) return null;
+            Cursor initial = readCursor(input, format >= 3);
             int size = input.readInt();
             if (size <= 0 || size > MAX_TRACKS) throw new IOException("Invalid queue size");
             ArrayList<Track> tracks = new ArrayList<>(size);
@@ -64,7 +64,8 @@ final class QueueStore {
 
     private Cursor loadCursor() {
         try (DataInputStream input = input(cursorFile)) {
-            return input.readInt() == CURSOR_FORMAT ? readCursor(input) : null;
+            int format = input.readInt();
+            return format >= 1 && format <= CURSOR_FORMAT ? readCursor(input, format >= 2) : null;
         } catch (IOException ignored) {
             return null;
         }
@@ -106,12 +107,14 @@ final class QueueStore {
 
     private static boolean valid(Cursor cursor, String revision, int size) {
         return cursor != null && revision.equals(cursor.revision) && cursor.index >= 0
-                && cursor.index < size && cursor.position >= 0 && cursor.listened >= 0;
+                && cursor.index < size && cursor.position >= 0 && cursor.listened >= 0
+                && cursor.repeatMode >= 0 && cursor.repeatMode <= 2;
     }
 
-    private static Cursor readCursor(DataInputStream input) throws IOException {
+    private static Cursor readCursor(DataInputStream input, boolean hasRepeatMode) throws IOException {
         return new Cursor(input.readUTF(), input.readInt(), input.readLong(), input.readBoolean(),
-                input.readBoolean(), input.readLong(), input.readLong(), input.readBoolean());
+                input.readBoolean(), input.readLong(), input.readLong(), input.readBoolean(),
+                hasRepeatMode ? input.readInt() : 0);
     }
 
     private static void writeCursor(DataOutputStream output, Cursor cursor) throws IOException {
@@ -123,6 +126,7 @@ final class QueueStore {
         output.writeLong(cursor.listened);
         output.writeLong(cursor.startedAt);
         output.writeBoolean(cursor.reported);
+        output.writeInt(cursor.repeatMode);
     }
 
     private static DataInputStream input(Path path) throws IOException {
