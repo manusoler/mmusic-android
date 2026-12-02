@@ -1,6 +1,7 @@
 package es.mmusic.android;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.res.ColorStateList;
@@ -36,10 +37,12 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
 
@@ -107,10 +110,26 @@ public final class MainActivity extends Activity {
     private Rows rows;
     private ListenableFuture<MediaController> controllerFuture;
     private MediaController controller;
+    private AlertDialog queueDialog;
+    private QueueRows queueRows;
     private Runnable pendingPlayback;
     private final Runnable progress = this::updateProgress;
     private final Player.Listener listener = new Player.Listener() {
-        @Override public void onEvents(Player player, Player.Events events) { updatePlayer(); }
+        @Override public void onTimelineChanged(Timeline timeline, int reason) {
+            if (queueRows != null && reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                queueRows.updateOrder();
+            }
+        }
+
+        @Override public void onEvents(Player player, Player.Events events) {
+            updatePlayer();
+            if (queueRows == null) return;
+            if (events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) {
+                queueRows.updateOrder();
+            } else if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                queueRows.notifyDataSetChanged();
+            }
+        }
 
         @Override public void onPlayerError(PlaybackException error) {
             toast("No se pudo reproducir la canción. Pulsa Reproducir para reintentar.");
@@ -157,6 +176,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         started = false;
+        if (queueDialog != null) queueDialog.dismiss();
         main.removeCallbacks(progress);
         if (!setup && destination.section == Section.RANK && loadTask != null) {
             cancelLoad();
@@ -895,10 +915,13 @@ public final class MainActivity extends Activity {
         time = label("", 13, MUTED);
         time.setPadding(dp(6), 0, 0, 0);
         controls.addView(time, new LinearLayout.LayoutParams(0, -2, 1));
-        shuffleToggle = button("Orden", false, () -> {
+        shuffleToggle = button("Aleatorio", false, () -> {
             if (controller != null) controller.setShuffleModeEnabled(!controller.getShuffleModeEnabled());
         });
         controls.addView(shuffleToggle, new LinearLayout.LayoutParams(-2, dp(44)));
+        LinearLayout.LayoutParams queueButton = new LinearLayout.LayoutParams(-2, dp(44));
+        queueButton.leftMargin = dp(6);
+        controls.addView(button("Cola", false, this::showQueue), queueButton);
         seekPanel.addView(controls);
         playerPanel.addView(seekPanel);
         root.addView(playerPanel);
@@ -937,11 +960,99 @@ public final class MainActivity extends Activity {
         playerPrevious.setEnabled(controller.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS));
         playerNext.setEnabled(controller.hasNextMediaItem());
         playerNext.setAlpha(controller.hasNextMediaItem() ? 1f : .45f);
-        shuffleToggle.setText(controller.getShuffleModeEnabled() ? "Aleatorio activado" : "Aleatorio desactivado");
-        shuffleToggle.setTextColor(controller.getShuffleModeEnabled() ? ACCENT : TEXT);
+        boolean shuffled = controller.getShuffleModeEnabled();
+        shuffleToggle.setSelected(shuffled);
+        shuffleToggle.setContentDescription(shuffled ? "Desactivar el modo aleatorio" : "Activar el modo aleatorio");
+        shuffleToggle.setTextColor(shuffled ? ACCENT : TEXT);
         seekPanel.setVisibility(expanded ? View.VISIBLE : View.GONE);
         seek.setEnabled(controller.isCurrentMediaItemSeekable() && controller.getDuration() > 0);
         updateProgress();
+    }
+
+    private void showQueue() {
+        MediaController player = controller;
+        if (player == null || player.getMediaItemCount() == 0 || queueDialog != null) return;
+        QueueRows adapter = new QueueRows(player);
+        queueRows = adapter;
+        queueDialog = new AlertDialog.Builder(this)
+                .setTitle("Cola de reproducción")
+                .setAdapter(adapter, (dialog, position) -> {
+                    if (controller != player || position >= adapter.getCount()) return;
+                    int index = adapter.mediaIndex(position);
+                    if (index != player.getCurrentMediaItemIndex() || player.getPlaybackState() == Player.STATE_ENDED) {
+                        player.seekToDefaultPosition(index);
+                    }
+                    if (player.getPlaybackState() == Player.STATE_IDLE) player.prepare();
+                    player.play();
+                })
+                .setNegativeButton("Cerrar", null)
+                .create();
+        queueDialog.setOnDismissListener(dialog -> {
+            queueDialog = null;
+            queueRows = null;
+        });
+        queueDialog.show();
+        queueDialog.getListView().setSelection(adapter.currentRow);
+    }
+
+    private final class QueueRows extends BaseAdapter {
+        private final Player player;
+        private int[] shuffledIndices;
+        private int currentRow;
+
+        QueueRows(Player player) {
+            this.player = player;
+            updateOrder();
+        }
+
+        void updateOrder() {
+            int current = player.getCurrentMediaItemIndex();
+            currentRow = current == C.INDEX_UNSET ? 0 : current;
+            shuffledIndices = null;
+            if (player.getShuffleModeEnabled() && getCount() > 0) {
+                shuffledIndices = MusicTrack.shuffledIndices(player.getCurrentTimeline());
+                for (int row = 0; row < shuffledIndices.length; row++) {
+                    if (shuffledIndices[row] == current) {
+                        currentRow = row;
+                        break;
+                    }
+                }
+            }
+            notifyDataSetChanged();
+        }
+
+        int mediaIndex(int row) { return shuffledIndices == null ? row : shuffledIndices[row]; }
+
+        @Override public int getCount() {
+            return shuffledIndices == null ? player.getMediaItemCount() : shuffledIndices.length;
+        }
+
+        @Override public MediaItem getItem(int position) { return player.getMediaItemAt(mediaIndex(position)); }
+        @Override public long getItemId(int position) { return mediaIndex(position); }
+
+        @Override public View getView(int position, View recycled, ViewGroup parent) {
+            LinearLayout row;
+            if (recycled instanceof LinearLayout) {
+                row = (LinearLayout) recycled;
+            } else {
+                row = column();
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setMinimumHeight(dp(56));
+                row.setPadding(dp(24), dp(6), dp(24), dp(6));
+                row.addView(oneLine("", 16, TEXT));
+                row.addView(oneLine("", 13, MUTED));
+            }
+            MediaMetadata metadata = getItem(position).mediaMetadata;
+            TextView title = (TextView) row.getChildAt(0);
+            TextView detail = (TextView) row.getChildAt(1);
+            boolean current = mediaIndex(position) == player.getCurrentMediaItemIndex();
+            title.setText(metadata.title);
+            title.setTextColor(current ? ACCENT : TEXT);
+            CharSequence artist = metadata.artist == null ? "" : metadata.artist;
+            detail.setText(current ? (artist.length() == 0 ? "Pista actual" : "Pista actual  ·  " + artist) : artist);
+            detail.setVisibility(detail.length() == 0 ? View.GONE : View.VISIBLE);
+            return row;
+        }
     }
 
     private void updateProgress() {

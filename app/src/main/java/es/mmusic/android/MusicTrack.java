@@ -4,6 +4,8 @@ import android.net.Uri;
 
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
 
 final class MusicTrack {
     private MusicTrack() {}
@@ -28,6 +30,16 @@ final class MusicTrack {
     static QueueStore.Track describe(MediaItem item) {
         MediaMetadata metadata = item.mediaMetadata;
         return new QueueStore.Track(item.mediaId, text(metadata.title), text(metadata.artist), text(metadata.albumTitle));
+    }
+
+    static int[] shuffledIndices(Timeline timeline) {
+        int[] order = new int[timeline.getWindowCount()];
+        int index = timeline.getFirstWindowIndex(true);
+        for (int i = 0; i < order.length; i++) {
+            order[i] = index;
+            index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, true);
+        }
+        return order;
     }
 
     private static String text(CharSequence text) {

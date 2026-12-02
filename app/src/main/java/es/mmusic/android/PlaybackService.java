@@ -240,15 +240,11 @@ public final class PlaybackService extends MediaSessionService implements Player
             int size = timeline.getWindowCount();
             ArrayList<QueueStore.Track> tracks = new ArrayList<>(size);
             Timeline.Window window = new Timeline.Window();
-            int[] shuffle = new int[size];
-            int shuffled = timeline.getFirstWindowIndex(true);
             for (int i = 0; i < size; i++) {
                 tracks.add(MusicTrack.describe(timeline.getWindow(i, window).mediaItem));
-                shuffle[i] = shuffled;
-                shuffled = timeline.getNextWindowIndex(shuffled, Player.REPEAT_MODE_OFF, true);
             }
             try {
-                queueStore.save(new QueueStore.Queue(account, tracks, shuffle, initial));
+                queueStore.save(new QueueStore.Queue(account, tracks, MusicTrack.shuffledIndices(timeline), initial));
             } catch (IOException ignored) {
                 // Playback stays available when local storage is unavailable.
             }
