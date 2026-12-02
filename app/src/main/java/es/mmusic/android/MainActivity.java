@@ -65,6 +65,9 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 public final class MainActivity extends Activity {
     private static final int BACKGROUND = Color.rgb(16, 23, 25);
@@ -118,7 +121,8 @@ public final class MainActivity extends Activity {
                                  AlbumArtwork.Cache covers, ConnectionStore connection) {}
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService catalog = Executors.newFixedThreadPool(2);
+    private final ThreadPoolExecutor catalog = new ThreadPoolExecutor(
+            2, 2, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
     private final ExecutorService changes = Executors.newSingleThreadExecutor();
     private CatalogMemory memory;
     private AlbumArtwork artwork;
@@ -186,6 +190,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        catalog.allowCoreThreadTimeOut(true);
         Object retained = getLastNonConfigurationInstance();
         memory = retained instanceof CatalogMemory savedMemory ? savedMemory
                 : new CatalogMemory(new CatalogCache(), new LruCache<>(12), new AlbumArtwork.Cache(),
@@ -365,7 +370,9 @@ public final class MainActivity extends Activity {
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_RUNNING_LOW) {
-            artwork.trim(level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND);
+            boolean aggressive = level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND;
+            artwork.trim(aggressive);
+            pages.trimToSize(aggressive ? 0 : 4_000);
         }
     }
 
@@ -472,8 +479,11 @@ public final class MainActivity extends Activity {
         main.removeCallbacks(delayedSearch);
         searchScheduled = false;
         ++loadGeneration;
-        if (loadTask != null) loadTask.cancel(true);
-        loadTask = null;
+        if (loadTask != null) {
+            loadTask.cancel(true);
+            if (loadTask instanceof Runnable pending) catalog.remove(pending);
+            loadTask = null;
+        }
     }
 
     private void load(boolean append) {
@@ -481,21 +491,21 @@ public final class MainActivity extends Activity {
         int generation = loadGeneration;
         Destination target = destination;
         Navidrome account = api;
-        Page previous = page;
+        int offset = append ? ((CatalogItems) page.items).nextOffset() : 0;
         loadTask = catalog.submit(() -> {
             try {
-                Page result = fetch(account, target, append ? previous : null);
+                Page result = fetch(account, target, offset);
                 main.post(() -> {
                     if (loadGeneration != generation || isDestroyed()) return;
                     loadTask = null;
-                    pages.put(target, result);
-                    if (append && list != null && rows != null) {
-                        page = result;
-                        rows.items = result.items;
+                    Page loaded = applyCatalogPage(target, result, append);
+                    pages.put(target, loaded);
+                    if (append) {
+                        page = loaded;
                         rows.notifyDataSetChanged();
                         updateMore();
                     } else {
-                        showPage(result);
+                        showPage(loaded);
                     }
                 });
             } catch (Exception e) {
@@ -520,11 +530,21 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private Page fetch(Navidrome account, Destination target, Page previous) throws IOException {
+    private Page applyCatalogPage(Destination target, Page result, boolean append) {
+        boolean paginated = target.section == Section.ALBUMS
+                || target.section == Section.SEARCH && target.filter.kind != null;
+        if (!paginated) return result;
+        CatalogItems items = append ? (CatalogItems) page.items : new CatalogItems();
+        // Remove the old size from the cache before growing the same list in place.
+        if (append) pages.remove(target);
+        items.append(result.items);
+        return new Page(result.parent, items, result.more, result.loadedAt);
+    }
+
+    private Page fetch(Navidrome account, Destination target, int offset) throws IOException {
         Navidrome.Result detail = null;
         List<Navidrome.Item> data;
         boolean more = false;
-        int offset = previous == null ? 0 : previous.items.size();
         switch (target.section) {
             case ALBUMS -> {
                 data = account.albums(Navidrome.AlbumOrder.read(target.id), offset);
@@ -541,11 +561,6 @@ public final class MainActivity extends Activity {
             case ARTIST -> { detail = account.artist(target.id); data = detail.items; }
             case ALBUM -> { detail = account.album(target.id); data = detail.items; }
             default -> throw new AssertionError(target.section);
-        }
-        if (previous != null) {
-            ArrayList<Navidrome.Item> combined = new ArrayList<>(previous.items);
-            combined.addAll(data);
-            data = combined;
         }
         return new Page(detail == null ? null : detail.parent, data, more, SystemClock.elapsedRealtime());
     }
@@ -1520,7 +1535,7 @@ public final class MainActivity extends Activity {
     }
 
     private final class Rows extends BaseAdapter {
-        List<Navidrome.Item> items;
+        final List<Navidrome.Item> items;
         private final boolean tiles;
 
         Rows(List<Navidrome.Item> items, boolean tiles) {
