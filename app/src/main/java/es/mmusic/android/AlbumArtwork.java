@@ -33,14 +33,18 @@ final class AlbumArtwork {
     private final Set<CoverView> attached = new LinkedHashSet<>();
     private final Map<Key, Request> requests = new HashMap<>();
     private final LruCache<Key, Long> failures = new LruCache<>(96);
-    private final LruCache<Key, Bitmap> images = new LruCache<>(CACHE_BYTES) {
+    static final class Cache extends LruCache<Key, Bitmap> {
+        Cache() { super(CACHE_BYTES); }
         @Override protected int sizeOf(Key key, Bitmap value) { return value.getAllocationByteCount(); }
-    };
+    }
+
+    private final Cache images;
     private boolean visible;
     private boolean networkAllowed = true;
 
-    AlbumArtwork(Handler main) {
+    AlbumArtwork(Handler main, Cache images) {
         this.main = main;
+        this.images = images;
         io.allowCoreThreadTimeOut(true);
     }
 
@@ -77,9 +81,9 @@ final class AlbumArtwork {
         else images.trimToSize(CACHE_BYTES / 4);
     }
 
-    void close() {
+    void close(boolean retainCache) {
         setVisible(false);
-        clear();
+        if (!retainCache) images.evictAll();
         io.shutdownNow();
     }
 

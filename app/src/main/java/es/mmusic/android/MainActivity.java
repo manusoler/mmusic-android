@@ -23,6 +23,7 @@ import android.text.InputType;
 import android.text.InputFilter;
 import android.text.TextWatcher;
 import android.text.TextUtils;
+import android.util.LruCache;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -108,14 +109,21 @@ public final class MainActivity extends Activity {
     private record Scroll(int row, int top) {}
     private record ScrollKey(Destination destination, boolean grid) {}
 
+    private static final class CatalogCache extends LruCache<Destination, Page> {
+        CatalogCache() { super(12_000); }
+        @Override protected int sizeOf(Destination key, Page value) { return Math.max(1_000, value.items.size()); }
+    }
+
+    private record CatalogMemory(CatalogCache pages, LruCache<ScrollKey, Scroll> positions,
+                                 AlbumArtwork.Cache covers, ConnectionStore connection) {}
+
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService catalog = Executors.newFixedThreadPool(2);
     private final ExecutorService changes = Executors.newSingleThreadExecutor();
-    private final AlbumArtwork artwork = new AlbumArtwork(main);
-    private final android.util.LruCache<Destination, Page> pages = new android.util.LruCache<>(12_000) {
-        @Override protected int sizeOf(Destination key, Page value) { return Math.max(1_000, value.items.size()); }
-    };
-    private final android.util.LruCache<ScrollKey, Scroll> positions = new android.util.LruCache<>(12);
+    private CatalogMemory memory;
+    private AlbumArtwork artwork;
+    private CatalogCache pages;
+    private LruCache<ScrollKey, Scroll> positions;
     private final ArrayDeque<Destination> history = new ArrayDeque<>();
     private final java.util.HashSet<String> changingFavorites = new java.util.HashSet<>();
     private ConnectionStore store;
@@ -178,7 +186,14 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        store = new ConnectionStore(this);
+        Object retained = getLastNonConfigurationInstance();
+        memory = retained instanceof CatalogMemory savedMemory ? savedMemory
+                : new CatalogMemory(new CatalogCache(), new LruCache<>(12), new AlbumArtwork.Cache(),
+                        new ConnectionStore(this));
+        pages = memory.pages;
+        positions = memory.positions;
+        artwork = new AlbumArtwork(main, memory.covers);
+        store = memory.connection;
         dataUsage = new DataUsage(this);
         network = getSystemService(ConnectivityManager.class);
         libraryPreferences = getSharedPreferences("library", MODE_PRIVATE);
@@ -202,10 +217,95 @@ public final class MainActivity extends Activity {
                     showSetup(unavailable ? "Vuelve a introducir los datos del servidor." : "");
                 } else {
                     api = saved;
-                    select(Section.ALBUMS);
+                    if (!restoreNavigation(state)) {
+                        pages.evictAll();
+                        positions.evictAll();
+                        artwork.clear();
+                        select(Section.ALBUMS);
+                    }
                 }
             });
         });
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (api == null || destination == null) return;
+        rememberScroll();
+        state.putString("account", api.identity);
+        state.putBundle("destination", navigationEntry(destination));
+        ArrayList<Bundle> back = new ArrayList<>();
+        for (Destination entry : history) back.add(navigationEntry(entry));
+        state.putParcelableArrayList("back", back);
+        state.putBoolean("playerExpanded", expanded);
+        state.putBoolean("serverForm", setup);
+        if (destination.section == Section.SEARCH && searchInput != null) {
+            state.putInt("queryStart", searchInput.getSelectionStart());
+            state.putInt("queryEnd", searchInput.getSelectionEnd());
+        }
+    }
+
+    @Override public Object onRetainNonConfigurationInstance() {
+        return memory;
+    }
+
+    private Bundle navigationEntry(Destination value) {
+        Bundle entry = new Bundle();
+        entry.putString("section", value.section.name());
+        entry.putString("id", value.id);
+        entry.putString("label", value.label);
+        entry.putString("filter", value.filter.name());
+        Scroll scroll = positions.get(new ScrollKey(value, value.section == Section.ALBUMS && gridAlbums));
+        if (scroll != null) {
+            entry.putInt("row", scroll.row);
+            entry.putInt("top", scroll.top);
+        }
+        return entry;
+    }
+
+    private boolean restoreNavigation(Bundle state) {
+        if (state == null || !api.identity.equals(state.getString("account"))) return false;
+        Destination target = readNavigationEntry(state.getBundle("destination"));
+        if (target == null) return false;
+        ArrayList<Bundle> back = state.getParcelableArrayList("back");
+        if (back != null) {
+            for (Bundle entry : back) {
+                Destination visited = readNavigationEntry(entry);
+                if (visited != null) history.addLast(visited);
+            }
+        }
+        expanded = state.getBoolean("playerExpanded");
+        if (state.getBoolean("serverForm")) {
+            destination = target;
+            showSetup("");
+        } else {
+            navigate(target, true);
+            if (searchInput != null && target.section == Section.SEARCH) {
+                int start = state.getInt("queryStart", searchInput.length());
+                int end = state.getInt("queryEnd", start);
+                if (start >= 0 && end >= 0 && start <= searchInput.length() && end <= searchInput.length()) {
+                    searchInput.setSelection(start, end);
+                }
+            }
+        }
+        return true;
+    }
+
+    private Destination readNavigationEntry(Bundle entry) {
+        if (entry == null) return null;
+        try {
+            Section section = Section.valueOf(entry.getString("section", ""));
+            SearchFilter filter = SearchFilter.valueOf(entry.getString("filter", SearchFilter.ALL.name()));
+            Destination restored = new Destination(section, entry.getString("id", ""),
+                    entry.getString("label", section.label), filter);
+            if (entry.containsKey("row")) {
+                positions.put(new ScrollKey(restored, section == Section.ALBUMS && gridAlbums),
+                        new Scroll(entry.getInt("row"), entry.getInt("top")));
+            }
+            return restored;
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
     }
 
     @Override protected void onStart() {
@@ -216,6 +316,7 @@ public final class MainActivity extends Activity {
         if (api != null) connectPlayer();
         if (reloadOnStart) {
             reloadOnStart = false;
+            showLoading();
             load(false);
         }
     }
@@ -254,7 +355,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         cancelLoad();
         catalog.shutdownNow();
-        artwork.close();
+        artwork.close(isChangingConfigurations());
         changes.shutdown();
         main.removeCallbacksAndMessages(null);
         super.onDestroy();
@@ -720,6 +821,8 @@ public final class MainActivity extends Activity {
         list = null;
         rows = null;
         searchBody = null;
+        searchInput = null;
+        searchFilters = null;
         dragging = false;
         boolean detail = destination.section == Section.ALBUM || destination.section == Section.ARTIST;
         LinearLayout header = line();
