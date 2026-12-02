@@ -37,7 +37,7 @@ final class Navidrome {
     final String identity;
     private final String password;
 
-    enum Kind { ALBUM, ARTIST, SONG }
+    enum Kind { ALBUM, ARTIST, SONG, PLAYLIST }
 
     enum AlbumOrder {
         TITLE("Por título", "alphabeticalByName"),
@@ -67,7 +67,7 @@ final class Navidrome {
 
     static final class Item {
         final Kind kind;
-        final String id, name, artist, album, cover;
+        final String id, name, artist, album, cover, owner;
         final int count, year, seconds, disc, track;
         final long plays;
         boolean starred;
@@ -80,6 +80,7 @@ final class Navidrome {
             artist = value(a, "artist");
             album = value(a, "album");
             cover = value(a, "coverArt");
+            owner = kind == Kind.PLAYLIST ? value(a, "owner") : "";
             count = (int) number(a, kind == Kind.ARTIST ? "albumCount" : "songCount");
             year = (int) number(a, "year");
             seconds = (int) number(a, "duration");
@@ -150,6 +151,14 @@ final class Navidrome {
         result.items.sort(Comparator.comparingInt((Item song) -> Math.max(1, song.disc))
                 .thenComparingInt(song -> song.track > 0 ? song.track : Integer.MAX_VALUE));
         return result;
+    }
+
+    List<Item> playlists() throws IOException {
+        return request("getPlaylists", "playlists").items;
+    }
+
+    Result playlist(String id) throws IOException {
+        return request("getPlaylist", "playlist", "id", id);
     }
 
     List<Item> favorites() throws IOException {
@@ -316,6 +325,9 @@ final class Navidrome {
                 case "album" -> Kind.ALBUM;
                 case "artist" -> Kind.ARTIST;
                 case "song" -> Kind.SONG;
+                case "playlist" -> Kind.PLAYLIST;
+                case "entry" -> section.equals("playlist") && !Boolean.parseBoolean(value(a, "isVideo"))
+                        && !Boolean.parseBoolean(value(a, "isDir")) ? Kind.SONG : null;
                 default -> null;
             };
             if (depth == 1 && name.equals(section)) {

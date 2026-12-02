@@ -4,7 +4,7 @@ Cliente de Navidrome para Android 8.0 o posterior. Introduce la URL base del ser
 
 - Navega por artistas y álbumes, o busca artistas, álbumes y canciones. La biblioteca de álbumes se abre en una cuadrícula de portadas. Usa **Lista** para cambiar a una vista compacta. El selector de orden ofrece novedades, álbumes escuchados recientemente y los más escuchados, además del orden alfabético por título o artista. **Buscar** actualiza los resultados al escribir y permite filtrar por canciones, álbumes o artistas para ver más coincidencias. Al girar el móvil se conservan la pantalla, la búsqueda y la posición de navegación.
 - Pulsa el corazón de una canción para añadirla o quitarla de tus favoritas en Navidrome.
-- Reproduce un álbum o tus favoritas en orden o en modo aleatorio.
+- Reproduce un álbum, tus favoritas o una lista de Navidrome en orden o en modo aleatorio. En **Listas** aparecen las listas disponibles para tu cuenta, incluidas las compartidas por el servidor.
 - Abre **Más oídas** para consultar tus 50 canciones con más reproducciones según Navidrome. La aplicación comunica al servidor las reproducciones que superan la mitad de la canción o dos minutos, lo que suceda primero.
 - Mantén pulsada una canción para añadirla al final de la cola o reproducirla justo después de la actual. Para quitar una canción, mantenla pulsada en la vista **Cola**.
 - Al volver a abrir la app puedes retomar la última cola, con la pista, el punto de escucha y el orden aleatorio guardados. La música se reanuda al pulsar Reproducir.

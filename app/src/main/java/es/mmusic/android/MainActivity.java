@@ -83,7 +83,7 @@ public final class MainActivity extends Activity {
 
     private enum Section {
         ALBUMS("Álbumes"), ARTISTS("Artistas"), FAVORITES("Favoritas"), RANK("Más oídas"),
-        SEARCH("Buscar"), ALBUM("Álbum"), ARTIST("Artista");
+        PLAYLISTS("Listas"), SEARCH("Buscar"), ALBUM("Álbum"), ARTIST("Artista"), PLAYLIST("Lista");
 
         final String label;
         Section(String label) { this.label = label; }
@@ -426,8 +426,15 @@ public final class MainActivity extends Activity {
 
     private void open(Navidrome.Item item) {
         history.push(destination);
-        Section section = item.kind == Navidrome.Kind.ARTIST ? Section.ARTIST : Section.ALBUM;
-        navigate(new Destination(section, item.id, item.name), true);
+        Section section = switch (item.kind) {
+            case ARTIST -> Section.ARTIST;
+            case PLAYLIST -> Section.PLAYLIST;
+            case ALBUM -> Section.ALBUM;
+            case SONG -> throw new IllegalArgumentException("La canción se abre en el reproductor.");
+        };
+        Destination target = new Destination(section, item.id, item.name);
+        if (section == Section.PLAYLIST) pages.remove(target);
+        navigate(target, true);
     }
 
     private void navigate(Destination target, boolean allowCache) {
@@ -552,6 +559,7 @@ public final class MainActivity extends Activity {
             }
             case ARTISTS -> data = account.artists();
             case FAVORITES -> data = account.favorites();
+            case PLAYLISTS -> data = account.playlists();
             case RANK -> data = account.mostPlayed();
             case SEARCH -> {
                 boolean filtered = target.filter.kind != null;
@@ -560,6 +568,7 @@ public final class MainActivity extends Activity {
             }
             case ARTIST -> { detail = account.artist(target.id); data = detail.items; }
             case ALBUM -> { detail = account.album(target.id); data = detail.items; }
+            case PLAYLIST -> { detail = account.playlist(target.id); data = detail.items; }
             default -> throw new AssertionError(target.section);
         }
         return new Page(detail == null ? null : detail.parent, data, more, SystemClock.elapsedRealtime());
@@ -590,11 +599,12 @@ public final class MainActivity extends Activity {
         }
         if (data.parent != null) addDetail(data.parent);
         List<Navidrome.Item> playable = switch (destination.section) {
-            case ALBUM, FAVORITES, RANK, SEARCH -> songs(data.items);
+            case ALBUM, FAVORITES, RANK, SEARCH, PLAYLIST -> songs(data.items);
             default -> Collections.emptyList();
         };
         if (!playable.isEmpty() && (destination.section == Section.ALBUM
-                || destination.section == Section.FAVORITES || destination.section == Section.RANK)) {
+                || destination.section == Section.FAVORITES || destination.section == Section.RANK
+                || destination.section == Section.PLAYLIST)) {
             LinearLayout actions = line();
             actions.setPadding(0, dp(12), 0, dp(8));
             actions.addView(button("Reproducir", true, () -> play(playable, 0, false)),
@@ -614,6 +624,8 @@ public final class MainActivity extends Activity {
                 };
                 case FAVORITES -> "Pulsa el corazón de una canción para añadirla a tus favoritas.";
                 case RANK -> "El servidor todavía no registra reproducciones de canciones.";
+                case PLAYLISTS -> "Tu cuenta todavía no tiene listas disponibles en Navidrome.";
+                case PLAYLIST -> "Esta lista no contiene canciones.";
                 default -> "Aquí todavía no hay música.";
             };
             message(empty, false, null);
@@ -717,7 +729,9 @@ public final class MainActivity extends Activity {
     private void addDetail(Navidrome.Item item) {
         LinearLayout metadata = line();
         metadata.setPadding(0, dp(8), 0, dp(8));
-        if (item.kind == Navidrome.Kind.ALBUM) {
+        boolean playlist = item.kind == Navidrome.Kind.PLAYLIST;
+        boolean showCover = item.kind == Navidrome.Kind.ALBUM || playlist && !item.cover.isEmpty();
+        if (showCover) {
             AlbumArtwork.CoverView image = artwork.new CoverView(this, ACCENT);
             image.setBackground(round(SURFACE, 15));
             metadata.addView(image, new LinearLayout.LayoutParams(dp(96), dp(96)));
@@ -725,15 +739,21 @@ public final class MainActivity extends Activity {
         }
         LinearLayout text = column();
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
-        params.leftMargin = item.kind == Navidrome.Kind.ALBUM ? dp(14) : 0;
-        if (item.kind == Navidrome.Kind.ALBUM && !item.artist.isEmpty()) {
-            text.addView(label(item.artist, 18, TEXT));
-        }
-        String info = item.kind == Navidrome.Kind.ARTIST ? item.count + " álbumes"
-                : item.count + " canciones" + (item.year > 0 ? "  ·  " + item.year : "");
+        params.leftMargin = showCover ? dp(14) : 0;
+        String subtitle = playlist ? item.owner : item.artist;
+        if (!subtitle.isEmpty()) text.addView(label(subtitle, 18, TEXT));
+        String info = switch (item.kind) {
+            case ARTIST -> item.count == 1 ? "1 álbum" : item.count + " álbumes";
+            case PLAYLIST -> songCount(item.count) + (item.seconds > 0 ? "  ·  " + formatTime(item.seconds) : "");
+            default -> songCount(item.count) + (item.year > 0 ? "  ·  " + item.year : "");
+        };
         text.addView(label(info, 14, MUTED));
         metadata.addView(text, params);
         rootBody.addView(metadata);
+    }
+
+    private static String songCount(int count) {
+        return count == 1 ? "1 canción" : count + " canciones";
     }
 
     private void changeFavorite(Navidrome.Item item) {
@@ -756,12 +776,9 @@ public final class MainActivity extends Activity {
                     toast(failure);
                 } else {
                     item.starred = enable;
+                    if (page != null) reflectFavorite(page, item.id, enable);
                     for (Page cached : pages.snapshot().values()) {
-                        for (Navidrome.Item other : cached.items) {
-                            if (other.kind == Navidrome.Kind.SONG && other.id.equals(item.id)) {
-                                other.starred = enable;
-                            }
-                        }
+                        if (cached != page) reflectFavorite(cached, item.id, enable);
                     }
                     pages.remove(new Destination(Section.FAVORITES, "", Section.FAVORITES.label));
                     if (!setup && destination.section == Section.FAVORITES) {
@@ -773,6 +790,12 @@ public final class MainActivity extends Activity {
                 if (rows != null) rows.notifyDataSetChanged();
             });
         });
+    }
+
+    private static void reflectFavorite(Page target, String id, boolean enabled) {
+        for (Navidrome.Item track : target.items) {
+            if (track.kind == Navidrome.Kind.SONG && track.id.equals(id)) track.starred = enabled;
+        }
     }
 
     private static List<Navidrome.Item> songs(List<Navidrome.Item> items) {
@@ -851,7 +874,8 @@ public final class MainActivity extends Activity {
         searchInput = null;
         searchFilters = null;
         dragging = false;
-        boolean detail = destination.section == Section.ALBUM || destination.section == Section.ARTIST;
+        boolean detail = destination.section == Section.ALBUM || destination.section == Section.ARTIST
+                || destination.section == Section.PLAYLIST;
         LinearLayout header = line();
         if (detail || destination.section == Section.SEARCH && !history.isEmpty()) {
             header.addView(control("‹", "Volver", this::onBackPressed), new LinearLayout.LayoutParams(dp(42), dp(48)));
@@ -886,7 +910,15 @@ public final class MainActivity extends Activity {
         heading.setMaxLines(2);
         heading.setEllipsize(TextUtils.TruncateAt.END);
         heading.setPadding(0, dp(8), 0, dp(10));
-        rootBody.addView(heading);
+        if (destination.section == Section.PLAYLISTS) {
+            LinearLayout listHeading = line();
+            listHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+            listHeading.addView(control("↻", "Actualizar listas", this::refreshCurrentPage),
+                    new LinearLayout.LayoutParams(dp(48), dp(48)));
+            rootBody.addView(listHeading);
+        } else {
+            rootBody.addView(heading);
+        }
         if (destination.section == Section.ALBUMS) addLibraryControls();
 
         if (destination.section == Section.SEARCH) {
@@ -933,11 +965,13 @@ public final class MainActivity extends Activity {
                     libraryPreferences.edit().putString("album_order", order.name()).apply();
                     navigate(albumDestination(order), false);
                 })
-                .setNeutralButton("Actualizar", (dialog, which) -> {
-                    pages.remove(destination);
-                    navigate(destination, false);
-                })
+                .setNeutralButton("Actualizar", (dialog, which) -> refreshCurrentPage())
                 .setNegativeButton("Cerrar", null).show();
+    }
+
+    private void refreshCurrentPage() {
+        pages.remove(destination);
+        navigate(destination, false);
     }
 
     private void addNavigation() {
@@ -946,9 +980,11 @@ public final class MainActivity extends Activity {
         tabs.setPadding(dp(4), dp(3), dp(4), dp(3));
         addTab(tabs, Section.ALBUMS, R.drawable.ic_albums);
         addTab(tabs, Section.ARTISTS, R.drawable.ic_artists);
+        addTab(tabs, Section.PLAYLISTS, R.drawable.ic_playlists);
         addTab(tabs, Section.FAVORITES, R.drawable.ic_favorites);
         addTab(tabs, Section.RANK, R.drawable.ic_rank);
-        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(64));
+        int height = getResources().getConfiguration().fontScale > 1.3f ? 76 : 64;
+        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(height));
         placement.topMargin = dp(7);
         placement.bottomMargin = dp(8);
         root.addView(tabs, placement);
@@ -957,7 +993,8 @@ public final class MainActivity extends Activity {
     private void addTab(LinearLayout tabs, Section section, int icon) {
         boolean active = destination.section == section
                 || section == Section.ALBUMS && destination.section == Section.ALBUM
-                || section == Section.ARTISTS && destination.section == Section.ARTIST;
+                || section == Section.ARTISTS && destination.section == Section.ARTIST
+                || section == Section.PLAYLISTS && destination.section == Section.PLAYLIST;
         LinearLayout tab = column();
         tab.setGravity(Gravity.CENTER);
         tab.setBackground(touch(Color.TRANSPARENT, 15));
@@ -978,10 +1015,11 @@ public final class MainActivity extends Activity {
         symbol.setImageTintList(ColorStateList.valueOf(active ? BACKGROUND : MUTED));
         if (active) symbol.setBackground(round(ACCENT, 16));
         symbol.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        tab.addView(symbol, new LinearLayout.LayoutParams(dp(54), dp(30)));
+        tab.addView(symbol, new LinearLayout.LayoutParams(dp(46), dp(30)));
 
         TextView caption = label(section.label, 12, active ? TEXT : MUTED);
         caption.setGravity(Gravity.CENTER);
+        caption.setMaxLines(2);
         caption.setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
         caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         tab.addView(caption, new LinearLayout.LayoutParams(-1, -2));
@@ -1636,7 +1674,8 @@ public final class MainActivity extends Activity {
             item = data;
             title.setText(data.name);
             boolean song = data.kind == Navidrome.Kind.SONG;
-            boolean hasCover = data.kind == Navidrome.Kind.ALBUM;
+            boolean playlist = data.kind == Navidrome.Kind.PLAYLIST;
+            boolean hasCover = data.kind == Navidrome.Kind.ALBUM || playlist && !data.cover.isEmpty();
             cover.bind(api, hasCover ? data.cover : "", dp(48));
             cover.setVisibility(hasCover ? View.VISIBLE : View.GONE);
             tag.setVisibility(hasCover ? View.GONE : View.VISIBLE);
@@ -1659,8 +1698,13 @@ public final class MainActivity extends Activity {
                 favorite.setVisibility(View.VISIBLE);
             } else {
                 boolean artist = data.kind == Navidrome.Kind.ARTIST;
-                tag.setText(artist ? "♬" : "◉");
-                caption.setText(artist ? (data.count == 1 ? "1 álbum" : data.count + " álbumes") : data.artist);
+                tag.setText(artist ? "♬" : playlist ? "≡" : "◉");
+                String description = switch (data.kind) {
+                    case ARTIST -> data.count == 1 ? "1 álbum" : data.count + " álbumes";
+                    case PLAYLIST -> songCount(data.count) + (data.owner.isEmpty() ? "" : "  ·  " + data.owner);
+                    default -> data.artist;
+                };
+                caption.setText(description);
                 trailing.setText("›  ");
                 favorite.setVisibility(View.GONE);
             }

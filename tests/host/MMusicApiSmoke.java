@@ -58,6 +58,13 @@ public final class MMusicApiSmoke {
         require(album.get(0).id.equals("first") && album.get(1).id.equals("second")
                 && album.get(2).id.equals("third"), "album disc and track order");
         require(api.favorites().get(0).starred, "favorite timestamp");
+        Navidrome.Item playlist = api.playlists().get(0);
+        require(playlist.kind == Navidrome.Kind.PLAYLIST && playlist.count == 3 && playlist.owner.equals("ana"),
+                "playlist metadata");
+        Navidrome.Result detail = api.playlist("p+1");
+        require(detail.parent.id.equals(playlist.id) && detail.items.size() == 3
+                && detail.items.get(0).id.equals("b") && detail.items.get(1).id.equals("a")
+                && detail.items.get(2).id.equals("b"), "playlist order and repeated songs");
         require(api.search("pista bonita elé", null, 0, 12).size() == 3, "search artist, album and track");
         require(api.search("pista bonita elé", Navidrome.Kind.ARTIST, 30, 30).get(0).kind == Navidrome.Kind.ARTIST, "artist-only paging");
         require(api.search("pista bonita elé", Navidrome.Kind.ALBUM, 30, 30).get(0).kind == Navidrome.Kind.ALBUM, "album-only paging");
@@ -74,7 +81,7 @@ public final class MMusicApiSmoke {
         expectXmlError("<subsonic-response status='failed'><error code='40'/></subsonic-response>", "contraseña");
         expectXmlError("<!DOCTYPE x [<!ENTITY file SYSTEM 'file:///etc/hostname'>]><subsonic-response status='ok'>&file;</subsonic-response>", "formato");
         expectXmlError("<html/>", "formato");
-        System.out.println("OK — authentication, proxy URL, artist and album navigation, search, favorites, full ranking, scrobble and invalid XML.");
+        System.out.println("OK — authentication, proxy URL, artist and album navigation, search, favorites, playlists, full ranking, scrobble and invalid XML.");
     }
 
     private static String answer(URL url) throws IOException {
@@ -104,6 +111,14 @@ public final class MMusicApiSmoke {
             }
             case "getAlbum" -> "<album id='a0'><song id='third' discNumber='2' track='1'/>"
                     + "<song id='second' track='2'/><song id='first' track='1'/></album>";
+            case "getPlaylists" -> "<playlists><playlist id='p+1' name='Temas' owner='ana' songCount='3'/></playlists>";
+            case "getPlaylist" -> {
+                require(params.get("id").equals("p+1"), "encoded playlist id");
+                yield "<playlist id='p+1' name='Temas' owner='ana' songCount='3'>"
+                        + "<entry id='b' title='Segunda' track='2'/><entry id='a' title='Primera' track='1'/>"
+                        + "<entry id='v' isVideo='true'/><entry id='folder' isDir='true'/>"
+                        + "<entry id='b' title='Segunda' track='2'/></playlist>";
+            }
             case "getStarred2" -> "<starred2><song id='song' starred='2026-01-01T00:00:00Z'/></starred2>";
             case "search3" -> search(params);
             default -> throw new AssertionError(method);
