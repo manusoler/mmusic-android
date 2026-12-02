@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -26,6 +27,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
+import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -63,7 +65,7 @@ public final class MainActivity extends Activity {
     private static final int ACCENT = Color.rgb(201, 250, 121);
     private static final int ERROR = Color.rgb(255, 171, 158);
     private static final long CACHE_MS = 5 * 60_000L;
-    private static final int ALBUM_PREFETCH_ROWS = 8;
+    private static final int ALBUM_PREFETCH_ITEMS = 8;
 
     private enum Section {
         ALBUMS("Álbumes"), ARTISTS("Artistas"), FAVORITES("Favoritas"), RANK("Más oídas"),
@@ -77,6 +79,7 @@ public final class MainActivity extends Activity {
     private record Page(Navidrome.Item parent, List<Navidrome.Item> items,
                         boolean more, long loadedAt) {}
     private record Scroll(int row, int top) {}
+    private record ScrollKey(Destination destination, boolean grid) {}
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService catalog = Executors.newFixedThreadPool(2);
@@ -85,21 +88,23 @@ public final class MainActivity extends Activity {
     private final android.util.LruCache<Destination, Page> pages = new android.util.LruCache<>(12_000) {
         @Override protected int sizeOf(Destination key, Page value) { return Math.max(1_000, value.items.size()); }
     };
-    private final android.util.LruCache<Destination, Scroll> positions = new android.util.LruCache<>(12);
+    private final android.util.LruCache<ScrollKey, Scroll> positions = new android.util.LruCache<>(12);
     private final ArrayDeque<Destination> history = new ArrayDeque<>();
     private final java.util.HashSet<String> changingFavorites = new java.util.HashSet<>();
     private ConnectionStore store;
+    private SharedPreferences libraryPreferences;
     private Navidrome api;
     private Destination destination;
     private Future<?> loadTask;
     private int loadGeneration;
     private boolean started, setup, connecting, expanded, dragging, reloadOnStart, pageLoadFailed;
+    private boolean gridAlbums, nearAlbumEnd;
     private Page page;
     private LinearLayout root, playerPanel;
     private TextView playerTitle, playerSubtitle, playToggle, playerPrevious, playerNext, shuffleToggle, time;
     private LinearLayout seekPanel;
     private SeekBar seek;
-    private ListView list;
+    private AbsListView list;
     private Rows rows;
     private ListenableFuture<MediaController> controllerFuture;
     private MediaController controller;
@@ -132,6 +137,8 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         store = new ConnectionStore(this);
+        libraryPreferences = getSharedPreferences("library", MODE_PRIVATE);
+        gridAlbums = libraryPreferences.getBoolean("grid", true);
         connecting = true;
         showSetup("Cargando la conexión…");
         changes.execute(() -> {
@@ -252,6 +259,7 @@ public final class MainActivity extends Activity {
         rememberScroll();
         cancelLoad();
         reloadOnStart = false;
+        pageLoadFailed = false;
         setup = false;
         destination = target;
         Page cached = pages.get(target);
@@ -269,8 +277,26 @@ public final class MainActivity extends Activity {
 
     private void rememberScroll() {
         if (list != null && list.getChildCount() != 0) {
-            positions.put(destination, new Scroll(list.getFirstVisiblePosition(), list.getChildAt(0).getTop()));
+            positions.put(scrollKey(), new Scroll(list.getFirstVisiblePosition(),
+                    list.getChildAt(0).getTop() - list.getPaddingTop()));
         }
+    }
+
+    private boolean showsAlbumGrid() {
+        return destination.section == Section.ALBUMS && gridAlbums;
+    }
+
+    private ScrollKey scrollKey() {
+        return new ScrollKey(destination, showsAlbumGrid());
+    }
+
+    private void changeAlbumLayout() {
+        rememberScroll();
+        Scroll previous = positions.get(scrollKey());
+        gridAlbums = !gridAlbums;
+        libraryPreferences.edit().putBoolean("grid", gridAlbums).apply();
+        if (previous != null) positions.put(scrollKey(), new Scroll(previous.row, 0));
+        showPage(page);
     }
 
     private void cancelLoad() {
@@ -390,16 +416,13 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        list = new ListView(this);
-        list.setDivider(null);
+        boolean grid = showsAlbumGrid();
+        list = grid ? makeAlbumGrid() : makeCatalogList();
         list.setClipToPadding(false);
         list.setPadding(0, dp(5), 0, dp(4));
-        if (destination.section == Section.ALBUMS) {
-            addAlbumPagination();
-        }
-        rows = new Rows(data.items);
+        rows = new Rows(data.items, grid);
         list.setAdapter(rows);
-        Scroll scroll = positions.get(destination);
+        Scroll scroll = positions.get(scrollKey());
         if (scroll != null && scroll.row < data.items.size()) list.setSelectionFromTop(scroll.row, scroll.top);
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (position >= rows.items.size()) return;
@@ -412,17 +435,34 @@ public final class MainActivity extends Activity {
             }
         });
         rootBody.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (destination.section == Section.ALBUMS) addAlbumPagination();
+    }
+
+    private ListView makeCatalogList() {
+        ListView view = new ListView(this);
+        view.setDivider(null);
+        return view;
+    }
+
+    private GridView makeAlbumGrid() {
+        GridView grid = new GridView(this);
+        grid.setNumColumns(GridView.AUTO_FIT);
+        grid.setColumnWidth(dp(132));
+        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        grid.setHorizontalSpacing(dp(12));
+        grid.setVerticalSpacing(dp(14));
+        return grid;
     }
 
     private TextView moreButton;
 
     private void addAlbumPagination() {
-        pageLoadFailed = false;
+        nearAlbumEnd = false;
         moreButton = button("Cargar más álbumes", false, this::loadMoreAlbums);
-        LinearLayout footer = column();
-        footer.setPadding(0, dp(7), 0, dp(7));
-        footer.addView(moreButton, new LinearLayout.LayoutParams(-1, dp(48)));
-        list.addFooterView(footer, null, false);
+        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(44));
+        placement.topMargin = dp(4);
+        rootBody.addView(moreButton, placement);
+        updateMore();
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
             private int scrollState = SCROLL_STATE_IDLE;
 
@@ -431,27 +471,34 @@ public final class MainActivity extends Activity {
             }
 
             @Override public void onScroll(AbsListView view, int first, int visible, int total) {
-                if (view == list && scrollState != SCROLL_STATE_IDLE && !pageLoadFailed
-                        && visible > 0 && first + visible >= total - ALBUM_PREFETCH_ROWS) {
+                if (view != list || visible == 0) return;
+                int remaining = total - first - visible;
+                if (remaining <= ALBUM_PREFETCH_ITEMS && !nearAlbumEnd) {
+                    nearAlbumEnd = true;
+                    updateMore();
+                } else if (remaining > ALBUM_PREFETCH_ITEMS * 2 && nearAlbumEnd) {
+                    nearAlbumEnd = false;
+                    updateMore();
+                }
+                if (scrollState != SCROLL_STATE_IDLE && !pageLoadFailed && remaining <= ALBUM_PREFETCH_ITEMS) {
                     loadMoreAlbums();
                 }
             }
         });
-        updateMore();
     }
 
     private void loadMoreAlbums() {
         if (!page.more || loadTask != null) return;
         pageLoadFailed = false;
-        moreButton.setEnabled(false);
-        moreButton.setText("Cargando…");
         load(true);
+        updateMore();
     }
 
     private void updateMore() {
-        moreButton.setText(pageLoadFailed ? "Reintentar" : "Cargar más álbumes");
-        moreButton.setEnabled(true);
-        moreButton.setVisibility(page.more ? View.VISIBLE : View.GONE);
+        boolean loading = loadTask != null;
+        moreButton.setText(loading ? "Cargando…" : pageLoadFailed ? "Reintentar" : "Cargar más álbumes");
+        moreButton.setEnabled(!loading);
+        moreButton.setVisibility(page.more && (nearAlbumEnd || pageLoadFailed || loading) ? View.VISIBLE : View.GONE);
     }
 
     private void addDetail(Navidrome.Item item) {
@@ -582,7 +629,17 @@ public final class MainActivity extends Activity {
         heading.setMaxLines(2);
         heading.setEllipsize(TextUtils.TruncateAt.END);
         heading.setPadding(0, dp(8), 0, dp(10));
-        rootBody.addView(heading);
+        if (destination.section == Section.ALBUMS && page != null && !page.items.isEmpty()) {
+            LinearLayout libraryHeading = line();
+            libraryHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+            String action = gridAlbums ? "Lista" : "Cuadrícula";
+            TextView layout = button(action, false, this::changeAlbumLayout);
+            layout.setContentDescription(gridAlbums ? "Ver álbumes en lista" : "Ver álbumes en cuadrícula");
+            libraryHeading.addView(layout, new LinearLayout.LayoutParams(-2, dp(44)));
+            rootBody.addView(libraryHeading);
+        } else {
+            rootBody.addView(heading);
+        }
 
         if (destination.section == Section.SEARCH) addSearchField();
 
@@ -1062,16 +1119,65 @@ public final class MainActivity extends Activity {
 
     private final class Rows extends BaseAdapter {
         List<Navidrome.Item> items;
+        private final boolean tiles;
 
-        Rows(List<Navidrome.Item> items) { this.items = items; }
+        Rows(List<Navidrome.Item> items, boolean tiles) {
+            this.items = items;
+            this.tiles = tiles;
+        }
         @Override public int getCount() { return items.size(); }
         @Override public Navidrome.Item getItem(int position) { return items.get(position); }
         @Override public long getItemId(int position) { return position; }
 
         @Override public View getView(int position, View recycled, ViewGroup parent) {
+            if (tiles) {
+                AlbumTile tile = recycled == null ? new AlbumTile() : (AlbumTile) recycled;
+                tile.bind(getItem(position));
+                return tile;
+            }
             Row row = recycled == null ? new Row() : (Row) recycled;
             row.bind(getItem(position));
             return row;
+        }
+    }
+
+    private final class AlbumTile extends LinearLayout {
+        private final AlbumArtwork.CoverView cover;
+        private final TextView title, artist;
+        private Navidrome.Item album;
+
+        AlbumTile() {
+            super(MainActivity.this);
+            setOrientation(VERTICAL);
+            cover = artwork.new CoverView(MainActivity.this, ACCENT);
+            cover.setBackground(round(SURFACE, 16));
+            addView(cover, new LayoutParams(-1, dp(132)));
+
+            title = oneLine("", 16, TEXT);
+            title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            title.setPadding(dp(2), dp(6), dp(2), 0);
+            addView(title, new LayoutParams(-1, -2));
+            artist = oneLine("", 13, MUTED);
+            artist.setPadding(dp(2), dp(1), dp(2), 0);
+            addView(artist, new LayoutParams(-1, -2));
+        }
+
+        void bind(Navidrome.Item item) {
+            album = item;
+            title.setText(item.name);
+            artist.setText(item.artist);
+            cover.bind(api, item.cover, Math.max(dp(132), getWidth()));
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            int width = MeasureSpec.getSize(widthSpec);
+            if (width > 0) cover.getLayoutParams().height = width;
+            super.onMeasure(widthSpec, heightSpec);
+        }
+
+        @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+            super.onSizeChanged(width, height, oldWidth, oldHeight);
+            if (album != null && width > 0 && width != oldWidth) cover.bind(api, album.cover, width);
         }
     }
 
