@@ -10,7 +10,6 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -525,14 +524,7 @@ public final class MainActivity extends Activity {
         Runnable action = () -> {
             ArrayList<MediaItem> queue = new ArrayList<>(tracks.size());
             for (Navidrome.Item song : tracks) {
-                MediaMetadata metadata = new MediaMetadata.Builder().setTitle(song.name)
-                        .setArtist(song.artist).setAlbumTitle(song.album).build();
-                Uri track = new Uri.Builder().scheme("mmusic").authority(api.identity)
-                        .appendPath(song.id).build();
-                MediaItem.RequestMetadata request = new MediaItem.RequestMetadata.Builder()
-                        .setMediaUri(track).build();
-                queue.add(new MediaItem.Builder().setMediaId(song.id).setMediaMetadata(metadata)
-                        .setRequestMetadata(request).build());
+                queue.add(MusicTrack.item(api.identity, song.id, song.name, song.artist, song.album));
             }
             controller.setShuffleModeEnabled(random);
             if (random) controller.setMediaItems(queue, true);

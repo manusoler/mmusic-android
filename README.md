@@ -6,6 +6,7 @@ Cliente de Navidrome para Android 8.0 o posterior. Introduce la URL base del ser
 - Pulsa el corazón de una canción para añadirla o quitarla de tus favoritas en Navidrome.
 - Reproduce un álbum o tus favoritas en orden o en modo aleatorio.
 - Abre **Más oídas** para consultar tus 50 canciones con más reproducciones según Navidrome. La aplicación comunica al servidor las reproducciones que superan la mitad de la canción o dos minutos, lo que suceda primero.
+- Al volver a abrir la app puedes retomar la última cola, con la pista, el punto de escucha y el orden aleatorio guardados. La música se reanuda al pulsar Reproducir.
 - Pulsa el título del minirreproductor para abrir la barra de progreso y el control de aleatorio. Puedes pausar y saltar canciones desde la notificación de Android y la pantalla de bloqueo.
 
 ## Generar la APK

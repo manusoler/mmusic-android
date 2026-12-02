@@ -25,8 +25,12 @@ final class ConnectionStore {
         preferences = context.getSharedPreferences("connection", Context.MODE_PRIVATE);
     }
 
+    String revision() {
+        return preferences.getString("server", null);
+    }
+
     Navidrome load() throws Exception {
-        String encoded = preferences.getString("server", null);
+        String encoded = revision();
         if (encoded == null) return null;
         byte[] iv = Base64.decode(preferences.getString("iv", ""), Base64.NO_WRAP);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");

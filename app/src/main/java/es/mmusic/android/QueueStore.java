@@ -1,0 +1,143 @@
+package es.mmusic.android;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.List;
+
+final class QueueStore {
+    private static final int FORMAT = 1;
+    private static final int MAX_TRACKS = 100_000;
+    private final Path queueFile;
+    private final Path cursorFile;
+
+    record Track(String id, String title, String artist, String album) {}
+
+    record Cursor(String revision, int index, long position, boolean shuffled, boolean ended,
+                  long listened, long startedAt, boolean reported) {}
+
+    record Queue(String account, List<Track> tracks, int[] shuffleOrder, Cursor cursor) {}
+
+    QueueStore(Path directory) {
+        queueFile = directory.resolve("queue.bin");
+        cursorFile = directory.resolve("queue-position.bin");
+    }
+
+    Queue load(String account) throws IOException {
+        try (DataInputStream input = input(queueFile)) {
+            if (input.readInt() != FORMAT || !account.equals(input.readUTF())) return null;
+            Cursor initial = readCursor(input);
+            int size = input.readInt();
+            if (size <= 0 || size > MAX_TRACKS) throw new IOException("Invalid queue size");
+            ArrayList<Track> tracks = new ArrayList<>(size);
+            for (int i = 0; i < size; i++) {
+                String id = input.readUTF();
+                if (id.isEmpty()) throw new IOException("Invalid track");
+                tracks.add(new Track(id, input.readUTF(), input.readUTF(), input.readUTF()));
+            }
+            int[] shuffleOrder = new int[size];
+            boolean[] seen = new boolean[size];
+            for (int i = 0; i < size; i++) {
+                int index = input.readInt();
+                if (index < 0 || index >= size || seen[index]) throw new IOException("Invalid shuffle order");
+                seen[index] = true;
+                shuffleOrder[i] = index;
+            }
+            Cursor latest = loadCursor();
+            Cursor position = valid(latest, initial.revision, size) ? latest : initial;
+            if (!valid(position, initial.revision, size)) throw new IOException("Invalid playback position");
+            return new Queue(account, tracks, shuffleOrder, position);
+        } catch (NoSuchFileException absent) {
+            return null;
+        }
+    }
+
+    private Cursor loadCursor() {
+        try (DataInputStream input = input(cursorFile)) {
+            return input.readInt() == FORMAT ? readCursor(input) : null;
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    void save(Queue queue) throws IOException {
+        int size = queue.tracks.size();
+        if (size <= 0 || size > MAX_TRACKS || queue.shuffleOrder.length != size) {
+            clear();
+            return;
+        }
+        write(queueFile, output -> {
+            output.writeInt(FORMAT);
+            output.writeUTF(queue.account);
+            writeCursor(output, queue.cursor);
+            output.writeInt(size);
+            for (Track track : queue.tracks) {
+                output.writeUTF(track.id);
+                output.writeUTF(track.title);
+                output.writeUTF(track.artist);
+                output.writeUTF(track.album);
+            }
+            for (int index : queue.shuffleOrder) output.writeInt(index);
+        });
+    }
+
+    void saveCursor(Cursor cursor) throws IOException {
+        write(cursorFile, output -> {
+            output.writeInt(FORMAT);
+            writeCursor(output, cursor);
+        });
+    }
+
+    void clear() throws IOException {
+        Files.deleteIfExists(queueFile);
+        Files.deleteIfExists(cursorFile);
+    }
+
+    private static boolean valid(Cursor cursor, String revision, int size) {
+        return cursor != null && revision.equals(cursor.revision) && cursor.index >= 0
+                && cursor.index < size && cursor.position >= 0 && cursor.listened >= 0;
+    }
+
+    private static Cursor readCursor(DataInputStream input) throws IOException {
+        return new Cursor(input.readUTF(), input.readInt(), input.readLong(), input.readBoolean(),
+                input.readBoolean(), input.readLong(), input.readLong(), input.readBoolean());
+    }
+
+    private static void writeCursor(DataOutputStream output, Cursor cursor) throws IOException {
+        output.writeUTF(cursor.revision);
+        output.writeInt(cursor.index);
+        output.writeLong(cursor.position);
+        output.writeBoolean(cursor.shuffled);
+        output.writeBoolean(cursor.ended);
+        output.writeLong(cursor.listened);
+        output.writeLong(cursor.startedAt);
+        output.writeBoolean(cursor.reported);
+    }
+
+    private static DataInputStream input(Path path) throws IOException {
+        return new DataInputStream(new BufferedInputStream(Files.newInputStream(path)));
+    }
+
+    private static void write(Path path, WriteAction action) throws IOException {
+        Path pending = path.resolveSibling(path.getFileName() + ".new");
+        try {
+            try (DataOutputStream output = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(pending)))) {
+                action.write(output);
+            }
+            Files.move(pending, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(pending);
+        }
+    }
+
+    private interface WriteAction {
+        void write(DataOutputStream output) throws IOException;
+    }
+}
