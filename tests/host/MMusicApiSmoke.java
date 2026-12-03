@@ -77,10 +77,21 @@ public final class MMusicApiSmoke {
                 "disc headers do not shift queue indices");
         AlbumDiscs single = AlbumDiscs.from(album.subList(0, 2));
         require(single.headerCount() == 0 && single.trackIndex(1) == 1, "single-disc album needs no headers");
-        require(api.favorites().get(0).starred, "favorite timestamp");
+        List<Navidrome.Item> favorites = api.favorites();
+        Navidrome.Item formerFavorite = favorites.get(0);
+        require(formerFavorite.starred, "favorite timestamp");
         Navidrome.Item current = api.song("s+3");
         require(current.starred && current.albumId.equals("a0") && current.artistId.equals("ar0"),
                 "current track favorite state and links");
+        List<Navidrome.Item> starred = FavoriteTracks.update(favorites, current, true);
+        require(starred.size() == favorites.size() + 1 && starred.get(0) == current
+                && starred.get(1) == formerFavorite && FavoriteTracks.update(starred, current, true) == starred,
+                "local favorites addition keeps order and ignores duplicates");
+        List<Navidrome.Item> unstarred = FavoriteTracks.update(starred, formerFavorite, false);
+        require(unstarred.size() == starred.size() - 1 && unstarred.get(0) == current
+                && unstarred.get(1).kind == Navidrome.Kind.ALBUM && unstarred.get(1).id.equals(formerFavorite.id)
+                && FavoriteTracks.update(unstarred, formerFavorite, false) == unstarred,
+                "local favorites removal matches track ids only");
         try {
             api.song("other");
             throw new AssertionError("incorrect song returned");
@@ -182,7 +193,8 @@ public final class MMusicApiSmoke {
                         + "<entry id='v' isVideo='true'/><entry id='folder' isDir='true'/>"
                         + "<entry id='b' title='Segunda' track='2'/></playlist>";
             }
-            case "getStarred2" -> "<starred2><song id='song' starred='2026-01-01T00:00:00Z'/></starred2>";
+            case "getStarred2" -> "<starred2><song id='song' starred='2026-01-01T00:00:00Z'/>"
+                    + "<album id='song' name='Album'/></starred2>";
             case "search3" -> search(params);
             default -> throw new AssertionError(method);
         };

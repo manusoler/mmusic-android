@@ -130,6 +130,7 @@ public final class MainActivity extends Activity {
             this(section, id, label, SearchFilter.ALL);
         }
     }
+    private static final Destination FAVORITES_PAGE = new Destination(Section.FAVORITES, "", Section.FAVORITES.label);
     private record Page(Navidrome.Item parent, List<Navidrome.Item> items,
                         boolean more, long loadedAt, boolean saved, ArtistIndex artistIndex) {
         Page(Navidrome.Item parent, List<Navidrome.Item> items, boolean more, long loadedAt) {
@@ -163,7 +164,7 @@ public final class MainActivity extends Activity {
     private QueueStore savedQueue;
     private TextView previewNotice, newPlaylistButton;
     private TextView rankStatus;
-    private ImageButton refreshRankButton;
+    private ImageButton refreshTrackListButton;
     private CatalogCache pages;
     private LruCache<ScrollKey, Scroll> positions;
     private final ArrayDeque<Destination> history = new ArrayDeque<>();
@@ -392,13 +393,12 @@ public final class MainActivity extends Activity {
         restorePlayerIfNeeded();
         if (pendingLoad != null) {
             LoadMode mode = pendingLoad;
-            if (mode == LoadMode.FIRST_PAGE && rows == null && rankStatus == null) showLoading();
+            if (mode == LoadMode.FIRST_PAGE && rows == null && !showingRefreshableTrackList()) showLoading();
             load(mode);
             if (mode == LoadMode.NEXT_PAGE) updateMore();
             else if (page != null && page.saved && rows != null) updatePreviewNotice();
-        } else if (!setup && destination != null && destination.section == Section.RANK
-                && page != null && rankExpired(page)) {
-            refreshRank();
+        } else if (!setup && showingRefreshableTrackList() && trackListExpired(page)) {
+            refreshTrackList();
         }
     }
 
@@ -598,9 +598,9 @@ public final class MainActivity extends Activity {
         setup = false;
         destination = target;
         Page cached = pages.get(target);
-        if (cached != null && target.section == Section.RANK) {
+        if (cached != null && refreshableTrackList(target.section)) {
             showPage(cached);
-            if (rankExpired(cached)) refreshRank();
+            if (trackListExpired(cached)) refreshTrackList();
         } else if (cached != null && (allowCache || SystemClock.elapsedRealtime() - cached.loadedAt < CACHE_MS)) {
             showPage(cached);
         } else if (target.section == Section.SEARCH && target.id.isEmpty()) {
@@ -612,19 +612,28 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private static boolean rankExpired(Page ranked) {
-        return SystemClock.elapsedRealtime() - ranked.loadedAt >= RANK_CACHE_MS;
+    private static boolean refreshableTrackList(Section section) {
+        return section == Section.RANK || section == Section.FAVORITES;
     }
 
-    private void refreshRank() {
+    private boolean showingRefreshableTrackList() {
+        return page != null && refreshTrackListButton != null;
+    }
+
+    private boolean trackListExpired(Page loaded) {
+        long ttl = destination.section == Section.RANK ? RANK_CACHE_MS : CACHE_MS;
+        return SystemClock.elapsedRealtime() - loaded.loadedAt >= ttl;
+    }
+
+    private void refreshTrackList() {
         if (pendingLoad != null) return;
         if (page == null) showLoading();
         load(LoadMode.FIRST_PAGE);
     }
 
-    private void updateRankStatus() {
+    private void updateTrackListRefresh() {
         boolean refreshing = pendingLoad != null;
-        if (refreshRankButton != null) refreshRankButton.setEnabled(!refreshing);
+        if (refreshTrackListButton != null) refreshTrackListButton.setEnabled(!refreshing);
         if (rankStatus != null) {
             rankStatus.setText(refreshing ? "Actualizando clasificación…" : "Tus 50 canciones con más reproducciones");
         }
@@ -672,7 +681,7 @@ public final class MainActivity extends Activity {
     private void load(LoadMode mode) {
         cancelLoad();
         pendingLoad = mode;
-        if (destination.section == Section.RANK) updateRankStatus();
+        if (refreshableTrackList(destination.section)) updateTrackListRefresh();
         if (!started) return;
         boolean append = mode == LoadMode.NEXT_PAGE;
         int generation = loadGeneration;
@@ -701,7 +710,7 @@ public final class MainActivity extends Activity {
                         rows.notifyDataSetChanged();
                         updateMore();
                     } else {
-                        if (page != null && (page.saved || target.section == Section.RANK)) rememberScroll();
+                        if (page != null && (page.saved || refreshableTrackList(target.section))) rememberScroll();
                         showPage(loaded);
                     }
                 });
@@ -727,8 +736,8 @@ public final class MainActivity extends Activity {
                     } else if (page != null && page.saved) {
                         updatePreviewNotice();
                         toast(message);
-                    } else if (target.section == Section.RANK && rankStatus != null) {
-                        updateRankStatus();
+                    } else if (showingRefreshableTrackList()) {
+                        updateTrackListRefresh();
                         toast(message);
                     } else {
                         prepareResults();
@@ -847,8 +856,8 @@ public final class MainActivity extends Activity {
         if (destination.section == Section.RANK) {
             rankStatus = label("", 14, MUTED);
             rootBody.addView(rankStatus);
-            updateRankStatus();
         }
+        if (refreshableTrackList(destination.section)) updateTrackListRefresh();
         if (data.parent != null) addDetail(data.parent);
         List<Navidrome.Item> playable = switch (destination.section) {
             case ALBUM, FAVORITES, RANK, HISTORY, SEARCH, PLAYLIST, DISCOVERY -> songs(data.items);
@@ -916,7 +925,9 @@ public final class MainActivity extends Activity {
         list.setAdapter(rows);
         if (data.artistIndex.sections().length > 1) list.setFastScrollEnabled(true);
         Scroll scroll = positions.get(scrollKey());
-        if (scroll != null && scroll.row < rows.getCount()) list.setSelectionFromTop(scroll.row, scroll.top);
+        if (scroll != null && rows.getCount() > 0) {
+            list.setSelectionFromTop(Math.min(scroll.row, rows.getCount() - 1), scroll.top);
+        }
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (position >= rows.getCount()) return;
             AlbumDiscs.Disc disc = discs.headerAt(position);
@@ -1209,16 +1220,29 @@ public final class MainActivity extends Activity {
                     for (Page cached : pages.snapshot().values()) {
                         if (cached != page) reflectFavorite(cached, item.id, enable);
                     }
-                    pages.remove(new Destination(Section.FAVORITES, "", Section.FAVORITES.label));
-                    if (!setup && destination.section == Section.FAVORITES) {
-                        showLoading();
-                        load(LoadMode.FIRST_PAGE);
-                        return;
-                    }
+                    updateFavoritePage(item, enable);
                 }
                 if (rows != null) rows.notifyDataSetChanged();
             });
         });
+    }
+
+    private void updateFavoritePage(Navidrome.Item item, boolean enabled) {
+        boolean visible = !setup && destination.section == Section.FAVORITES;
+        Page favorites = visible ? page : pages.get(FAVORITES_PAGE);
+        if (favorites != null) {
+            List<Navidrome.Item> updated = FavoriteTracks.update(favorites.items, item, enabled);
+            if (updated != favorites.items) {
+                Page adjusted = new Page(favorites.parent, updated, false, favorites.loadedAt);
+                pages.put(FAVORITES_PAGE, adjusted);
+                if (visible) {
+                    rememberScroll();
+                    showPage(adjusted);
+                }
+            }
+        }
+        // A read already in flight may have started before this edit reached Navidrome.
+        if (visible && pendingLoad != null) load(LoadMode.FIRST_PAGE);
     }
 
     private static void reflectFavorite(Page target, String id, boolean enabled) {
@@ -1437,7 +1461,7 @@ public final class MainActivity extends Activity {
         list = null;
         rows = null;
         rankStatus = null;
-        refreshRankButton = null;
+        refreshTrackListButton = null;
         newPlaylistButton = null;
         searchBody = null;
         searchInput = null;
@@ -1491,13 +1515,14 @@ public final class MainActivity extends Activity {
                     discovery ? this::refreshCurrentPage : this::openDiscovery),
                     new LinearLayout.LayoutParams(-2, dp(44)));
             rootBody.addView(libraryHeading);
-        } else if (destination.section == Section.PLAYLISTS || destination.section == Section.RANK) {
+        } else if (destination.section == Section.PLAYLISTS || refreshableTrackList(destination.section)) {
             LinearLayout listHeading = line();
             listHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
             ImageButton refresh;
-            if (destination.section == Section.RANK) {
-                refreshRankButton = iconButton(R.drawable.ic_refresh, "Actualizar más oídas", this::refreshRank);
-                refresh = refreshRankButton;
+            if (refreshableTrackList(destination.section)) {
+                String description = destination.section == Section.RANK ? "Actualizar más oídas" : "Actualizar favoritas";
+                refreshTrackListButton = iconButton(R.drawable.ic_refresh, description, this::refreshTrackList);
+                refresh = refreshTrackListButton;
             } else {
                 refresh = iconButton(R.drawable.ic_refresh, "Actualizar listas", this::refreshCurrentPage);
             }

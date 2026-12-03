@@ -24,6 +24,7 @@ fi
     "$sources/ArtworkDownload.java" \
     "$sources/ArtworkDiskCache.java" \
     "$sources/CatalogItems.java" \
+    "$sources/FavoriteTracks.java" \
     "$sources/ArtistIndex.java" \
     "$sources/ListeningHistory.java" \
     "$sources/QueueOrder.java" \
