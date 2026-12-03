@@ -84,6 +84,8 @@ public final class MainActivity extends Activity {
     private static final int[][] CONTROL_STATES = {{-android.R.attr.state_enabled}, {}};
     private static final int DIMMED = Color.rgb(100, 124, 122);
     private static final ColorStateList ICON_TINT = new ColorStateList(CONTROL_STATES, new int[] {DIMMED, TEXT});
+    private static final ColorStateList PLAYBACK_MODE_TINT = new ColorStateList(
+            new int[][] {{android.R.attr.state_selected}, {}}, new int[] {ACCENT, TEXT});
     private static final ColorStateList FAVORITE_TINT = new ColorStateList(CONTROL_STATES, new int[] {DIMMED, MUTED});
     private static final ColorStateList ACTIVE_FAVORITE_TINT = new ColorStateList(CONTROL_STATES, new int[] {MUTED, ACCENT});
     private static final View.AccessibilityDelegate BUTTON_ACCESSIBILITY = new View.AccessibilityDelegate() {
@@ -190,9 +192,11 @@ public final class MainActivity extends Activity {
     private final Runnable delayedSearch = this::runSearch;
     private Page page;
     private LinearLayout root, playerPanel;
+    private LinearLayout playerHeader, trackSummary, transport;
+    private boolean compactPlayer, stackedPlayerHeader;
     private AlbumArtwork.CoverView playerCover;
-    private TextView playerTitle, playerSubtitle, shuffleToggle, repeatToggle, time;
-    private ImageButton playToggle, playerPrevious, playerNext;
+    private TextView playerTitle, playerSubtitle, time;
+    private ImageButton shuffleToggle, repeatToggle, playToggle, playerPrevious, playerNext;
     private TextView sleepTimerToggle;
     private long displayedTimerMinutes;
     private LinearLayout seekPanel;
@@ -1889,37 +1893,49 @@ public final class MainActivity extends Activity {
         playerPanel = column();
         playerPanel.setBackground(round(SURFACE, 16));
         playerPanel.setPadding(dp(7), dp(5), dp(4), dp(5));
-        LinearLayout mini = line();
-        LinearLayout track = line();
-        track.setBackground(touch(SURFACE, 10));
-        track.setFocusable(true);
-        track.setAccessibilityDelegate(BUTTON_ACCESSIBILITY);
-        track.setOnClickListener(v -> {
+        android.content.res.Configuration config = getResources().getConfiguration();
+        compactPlayer = config.screenWidthDp < 360 || config.fontScale >= 1.3f;
+        stackedPlayerHeader = false;
+        playerHeader = line();
+        trackSummary = line();
+        trackSummary.setMinimumHeight(dp(48));
+        trackSummary.setBackground(touch(SURFACE, 10));
+        trackSummary.setFocusable(true);
+        trackSummary.setAccessibilityDelegate(BUTTON_ACCESSIBILITY);
+        trackSummary.setOnClickListener(v -> {
             expanded = !expanded;
             updatePlayer();
         });
         playerCover = artwork.new CoverView(this, ACCENT);
         playerCover.setBackground(round(BACKGROUND, 9));
-        track.addView(playerCover, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        trackSummary.addView(playerCover, new LinearLayout.LayoutParams(dp(42), dp(42)));
         LinearLayout metadata = column();
         metadata.setGravity(Gravity.CENTER_VERTICAL);
-        metadata.setPadding(dp(8), 0, dp(2), 0);
-        playerTitle = oneLine("", 15, TEXT);
+        metadata.setPadding(dp(8), dp(4), dp(2), dp(4));
+        metadata.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        playerTitle = label("", 15, TEXT);
+        playerTitle.setMaxLines(1);
+        playerTitle.setEllipsize(TextUtils.TruncateAt.END);
         playerTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        playerSubtitle = oneLine("", 12, MUTED);
+        playerSubtitle = label("", 12, MUTED);
+        playerSubtitle.setMaxLines(1);
+        playerSubtitle.setEllipsize(TextUtils.TruncateAt.END);
         metadata.addView(playerTitle);
         metadata.addView(playerSubtitle);
-        track.addView(metadata, new LinearLayout.LayoutParams(0, dp(50), 1));
-        mini.addView(track, new LinearLayout.LayoutParams(0, dp(50), 1));
+        trackSummary.addView(metadata, new LinearLayout.LayoutParams(0, -2, 1));
+        playerHeader.addView(trackSummary, new LinearLayout.LayoutParams(0, -2, 1));
+        transport = line();
+        transport.setGravity(Gravity.CENTER);
         playerPrevious = iconButton(R.drawable.ic_previous, "Ir al inicio o a la canción anterior", () -> skipTrack(false));
-        mini.addView(playerPrevious, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        transport.addView(playerPrevious, new LinearLayout.LayoutParams(dp(48), dp(48)));
         playToggle = iconButton(R.drawable.ic_play, "Reproducir", this::togglePlayback);
         playToggle.setBackground(touch(ACCENT, 24));
         playToggle.setImageTintList(ColorStateList.valueOf(BACKGROUND));
-        mini.addView(playToggle, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        transport.addView(playToggle, new LinearLayout.LayoutParams(dp(48), dp(48)));
         playerNext = iconButton(R.drawable.ic_next, "Siguiente canción", () -> skipTrack(true));
-        mini.addView(playerNext, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        playerPanel.addView(mini);
+        transport.addView(playerNext, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        playerHeader.addView(transport, new LinearLayout.LayoutParams(-2, dp(48)));
+        playerPanel.addView(playerHeader);
 
         seekPanel = column();
         seek = new SeekBar(this);
@@ -1955,33 +1971,48 @@ public final class MainActivity extends Activity {
         LinearLayout playbackInfo = line();
         displayedTimerMinutes = 0;
         sleepTimerToggle = button("Temporizador", false, this::showSleepTimer);
-        playbackInfo.addView(sleepTimerToggle, new LinearLayout.LayoutParams(-2, dp(44)));
+        sleepTimerToggle.setMinHeight(dp(48));
+        sleepTimerToggle.setMaxLines(2);
+        playbackInfo.addView(sleepTimerToggle, new LinearLayout.LayoutParams(0, -2, 1));
         playbackInfo.addView(time, new LinearLayout.LayoutParams(0, -2, 1));
         seekPanel.addView(playbackInfo);
 
         LinearLayout controls = line();
-        shuffleToggle = addPlaybackAction(controls, "Aleatorio", () -> {
+        shuffleToggle = addPlaybackAction(controls, R.drawable.ic_shuffle, "Activar el modo aleatorio", () -> {
             if (controller != null) controller.setShuffleModeEnabled(!controller.getShuffleModeEnabled());
         });
-        repeatToggle = addPlaybackAction(controls, "Repetir", this::showRepeatModes);
-        addPlaybackAction(controls, "Cola", this::showQueue);
-        ImageButton options = iconButton(R.drawable.ic_more, "Opciones de la canción actual", this::showCurrentTrack);
-        LinearLayout.LayoutParams menuPlacement = new LinearLayout.LayoutParams(dp(48), dp(48));
-        menuPlacement.leftMargin = dp(4);
-        controls.addView(options, menuPlacement);
+        repeatToggle = addPlaybackAction(controls, R.drawable.ic_repeat, "Repetir", this::showRepeatModes);
+        shuffleToggle.setImageTintList(PLAYBACK_MODE_TINT);
+        repeatToggle.setImageTintList(PLAYBACK_MODE_TINT);
+        addPlaybackAction(controls, R.drawable.ic_playlists, "Cola de reproducción", this::showQueue);
+        addPlaybackAction(controls, R.drawable.ic_more, "Opciones de la canción actual", this::showCurrentTrack);
         seekPanel.addView(controls);
         playerPanel.addView(seekPanel);
         root.addView(playerPanel);
     }
 
-    private TextView addPlaybackAction(LinearLayout controls, String title, Runnable action) {
-        TextView view = button(title, false, action);
-        view.setTextSize(13);
-        view.setPadding(dp(3), 0, dp(3), 0);
-        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(46), 1);
+    private ImageButton addPlaybackAction(LinearLayout controls, int icon, String title, Runnable action) {
+        ImageButton view = iconButton(icon, title, action);
+        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(48), 1);
         if (controls.getChildCount() != 0) placement.leftMargin = dp(4);
         controls.addView(view, placement);
         return view;
+    }
+
+    private void updatePlayerHeader(boolean expanded) {
+        boolean stacked = compactPlayer && expanded;
+        if (stackedPlayerHeader != stacked) {
+            stackedPlayerHeader = stacked;
+            playerHeader.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+            trackSummary.setLayoutParams(new LinearLayout.LayoutParams(stacked ? -1 : 0, -2, stacked ? 0 : 1));
+            transport.setLayoutParams(new LinearLayout.LayoutParams(stacked ? -1 : -2, dp(48)));
+        }
+        int lines = expanded ? 2 : 1;
+        if (playerTitle.getMaxLines() != lines) {
+            playerTitle.setMaxLines(lines);
+            playerSubtitle.setMaxLines(lines);
+        }
+        playerCover.setVisibility(!compactPlayer || expanded ? View.VISIBLE : View.GONE);
     }
 
     private void showCurrentTrack() {
@@ -2208,10 +2239,13 @@ public final class MainActivity extends Activity {
         boolean preparing = queuePreparation != null;
         playerPanel.setVisibility(current != null || preparing ? View.VISIBLE : View.GONE);
         if (current == null) {
+            updatePlayerHeader(false);
             playerCover.bind(api, "", dp(42));
             if (preparing) {
                 playerTitle.setText("Preparando la cola…");
                 playerSubtitle.setText("");
+                trackSummary.setContentDescription(playerTitle.getText());
+                trackSummary.setEnabled(false);
                 playerPrevious.setEnabled(false);
                 updateIcon(playToggle, R.drawable.ic_close, "Cancelar la preparación de la cola");
                 playToggle.setEnabled(true);
@@ -2220,9 +2254,12 @@ public final class MainActivity extends Activity {
             }
             return;
         }
+        trackSummary.setEnabled(true);
+        updatePlayerHeader(expanded);
         playToggle.setEnabled(true);
         Uri itemUri = current.requestMetadata.mediaUri;
-        String cover = itemUri != null && api.identity.equals(itemUri.getAuthority()) ? MusicTrack.artworkId(itemUri) : "";
+        String cover = playerCover.getVisibility() == View.VISIBLE && itemUri != null
+                && api.identity.equals(itemUri.getAuthority()) ? MusicTrack.artworkId(itemUri) : "";
         playerCover.bind(api, cover, dp(42));
         MediaMetadata metadata = controller.getMediaMetadata();
         PlaybackException error = controller.getPlayerError();
@@ -2232,6 +2269,13 @@ public final class MainActivity extends Activity {
                 : TextUtils.isEmpty(metadata.artist) ? metadata.albumTitle : metadata.artist;
         if (!TextUtils.equals(playerTitle.getText(), metadata.title)) playerTitle.setText(metadata.title);
         if (!TextUtils.equals(playerSubtitle.getText(), subtitle)) playerSubtitle.setText(subtitle);
+        String action = expanded ? "Contraer reproductor" : "Expandir reproductor";
+        CharSequence trackDescription = TextUtils.isEmpty(metadata.title) ? action
+                : TextUtils.isEmpty(subtitle) ? metadata.title + ". " + action
+                : metadata.title + ". " + subtitle + ". " + action;
+        if (!TextUtils.equals(trackSummary.getContentDescription(), trackDescription)) {
+            trackSummary.setContentDescription(trackDescription);
+        }
         boolean pause = controller.getPlayWhenReady() && error == null
                 && controller.getPlaybackState() != Player.STATE_ENDED;
         updateIcon(playToggle, error != null ? R.drawable.ic_refresh : pause ? R.drawable.ic_pause : R.drawable.ic_play,
@@ -2240,17 +2284,12 @@ public final class MainActivity extends Activity {
         playerNext.setEnabled(controller.hasNextMediaItem());
         boolean shuffled = controller.getShuffleModeEnabled();
         shuffleToggle.setSelected(shuffled);
-        shuffleToggle.setContentDescription(shuffled ? "Desactivar el modo aleatorio" : "Activar el modo aleatorio");
-        shuffleToggle.setTextColor(shuffled ? ACCENT : TEXT);
+        updateIcon(shuffleToggle, R.drawable.ic_shuffle,
+                shuffled ? "Desactivar el modo aleatorio" : "Activar el modo aleatorio");
         int repeat = controller.getRepeatMode();
         repeatToggle.setSelected(repeat != Player.REPEAT_MODE_OFF);
-        repeatToggle.setTextColor(repeat == Player.REPEAT_MODE_OFF ? TEXT : ACCENT);
-        repeatToggle.setText(switch (repeat) {
-            case Player.REPEAT_MODE_ONE -> "Repetir 1";
-            case Player.REPEAT_MODE_ALL -> "Repetir todo";
-            default -> "Repetir";
-        });
-        repeatToggle.setContentDescription(switch (repeat) {
+        updateIcon(repeatToggle, repeat == Player.REPEAT_MODE_ONE ? R.drawable.ic_repeat_one : R.drawable.ic_repeat,
+                switch (repeat) {
             case Player.REPEAT_MODE_ONE -> "Repetir la canción actual. Cambiar modo.";
             case Player.REPEAT_MODE_ALL -> "Repetir toda la cola. Cambiar modo.";
             default -> "Repetición desactivada. Cambiar modo.";
