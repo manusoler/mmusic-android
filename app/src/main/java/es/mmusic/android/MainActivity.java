@@ -37,6 +37,7 @@ import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.GridView;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -80,6 +81,17 @@ public final class MainActivity extends Activity {
     private static final int TEXT = Color.rgb(240, 248, 242);
     private static final int ACCENT = Color.rgb(201, 250, 121);
     private static final int ERROR = Color.rgb(255, 171, 158);
+    private static final int[][] CONTROL_STATES = {{-android.R.attr.state_enabled}, {}};
+    private static final int DIMMED = Color.rgb(100, 124, 122);
+    private static final ColorStateList ICON_TINT = new ColorStateList(CONTROL_STATES, new int[] {DIMMED, TEXT});
+    private static final ColorStateList FAVORITE_TINT = new ColorStateList(CONTROL_STATES, new int[] {DIMMED, MUTED});
+    private static final ColorStateList ACTIVE_FAVORITE_TINT = new ColorStateList(CONTROL_STATES, new int[] {MUTED, ACCENT});
+    private static final View.AccessibilityDelegate BUTTON_ACCESSIBILITY = new View.AccessibilityDelegate() {
+        @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(view, info);
+            info.setClassName(android.widget.Button.class.getName());
+        }
+    };
     private static final long CACHE_MS = 5 * 60_000L;
     private static final int PREFETCH_ITEMS = 8;
     private static final int SEARCH_DELAY_MS = 350;
@@ -174,7 +186,8 @@ public final class MainActivity extends Activity {
     private Page page;
     private LinearLayout root, playerPanel;
     private AlbumArtwork.CoverView playerCover;
-    private TextView playerTitle, playerSubtitle, playToggle, playerPrevious, playerNext, shuffleToggle, repeatToggle, time;
+    private TextView playerTitle, playerSubtitle, shuffleToggle, repeatToggle, time;
+    private ImageButton playToggle, playerPrevious, playerNext;
     private TextView sleepTimerToggle;
     private long displayedTimerMinutes;
     private LinearLayout seekPanel;
@@ -1143,7 +1156,7 @@ public final class MainActivity extends Activity {
         LinearLayout header = line();
         if (detail || !history.isEmpty() && (destination.section == Section.SEARCH
                 || destination.section == Section.DISCOVERY || destination.section == Section.GENRES)) {
-            header.addView(control("‹", "Volver", this::onBackPressed), new LinearLayout.LayoutParams(dp(42), dp(48)));
+            header.addView(iconButton(R.drawable.ic_back, "Volver", this::onBackPressed), new LinearLayout.LayoutParams(dp(48), dp(48)));
         } else {
             ImageView logo = new ImageView(this);
             logo.setImageResource(R.drawable.ic_music);
@@ -1164,7 +1177,7 @@ public final class MainActivity extends Activity {
                 });
             }), new LinearLayout.LayoutParams(-2, dp(44)));
         }
-        header.addView(control("⚙", "Ajustes", this::showSettings),
+        header.addView(iconButton(R.drawable.ic_settings, "Ajustes", this::showSettings),
                 new LinearLayout.LayoutParams(dp(48), dp(48)));
         root.addView(header, new LinearLayout.LayoutParams(-1, dp(58)));
 
@@ -1187,7 +1200,7 @@ public final class MainActivity extends Activity {
         } else if (destination.section == Section.PLAYLISTS) {
             LinearLayout listHeading = line();
             listHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-            listHeading.addView(control("↻", "Actualizar listas", this::refreshCurrentPage),
+            listHeading.addView(iconButton(R.drawable.ic_refresh, "Actualizar listas", this::refreshCurrentPage),
                     new LinearLayout.LayoutParams(dp(48), dp(48)));
             rootBody.addView(listHeading);
         } else if (destination.section == Section.ARTISTS && page != null && page.artistIndex.sections().length > 1) {
@@ -1329,12 +1342,7 @@ public final class MainActivity extends Activity {
         tab.setFocusable(true);
         tab.setSelected(active);
         tab.setContentDescription(section.label);
-        tab.setAccessibilityDelegate(new View.AccessibilityDelegate() {
-            @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo info) {
-                super.onInitializeAccessibilityNodeInfo(view, info);
-                info.setClassName(android.widget.Button.class.getName());
-            }
-        });
+        tab.setAccessibilityDelegate(BUTTON_ACCESSIBILITY);
 
         ImageView symbol = new ImageView(this);
         symbol.setImageResource(icon);
@@ -1367,7 +1375,7 @@ public final class MainActivity extends Activity {
             requestSearch(query.getText().toString(), destination.filter, true);
             return true;
         });
-        TextView clear = control("×", "Borrar búsqueda", () -> {
+        ImageButton clear = iconButton(R.drawable.ic_close, "Borrar búsqueda", () -> {
             query.setText("");
             if (query.requestFocus()) getSystemService(InputMethodManager.class)
                     .showSoftInput(query, InputMethodManager.SHOW_IMPLICIT);
@@ -1641,6 +1649,7 @@ public final class MainActivity extends Activity {
         LinearLayout track = line();
         track.setBackground(touch(SURFACE, 10));
         track.setFocusable(true);
+        track.setAccessibilityDelegate(BUTTON_ACCESSIBILITY);
         track.setOnClickListener(v -> {
             expanded = !expanded;
             updatePlayer();
@@ -1658,12 +1667,14 @@ public final class MainActivity extends Activity {
         metadata.addView(playerSubtitle);
         track.addView(metadata, new LinearLayout.LayoutParams(0, dp(50), 1));
         mini.addView(track, new LinearLayout.LayoutParams(0, dp(50), 1));
-        playerPrevious = control("‹", "Canción anterior", () -> skipTrack(false));
-        mini.addView(playerPrevious, new LinearLayout.LayoutParams(dp(44), dp(48)));
-        playToggle = control("▶", "Reproducir", this::togglePlayback);
+        playerPrevious = iconButton(R.drawable.ic_previous, "Ir al inicio o a la canción anterior", () -> skipTrack(false));
+        mini.addView(playerPrevious, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        playToggle = iconButton(R.drawable.ic_play, "Reproducir", this::togglePlayback);
+        playToggle.setBackground(touch(ACCENT, 24));
+        playToggle.setImageTintList(ColorStateList.valueOf(BACKGROUND));
         mini.addView(playToggle, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        playerNext = control("›", "Siguiente canción", () -> skipTrack(true));
-        mini.addView(playerNext, new LinearLayout.LayoutParams(dp(44), dp(48)));
+        playerNext = iconButton(R.drawable.ic_next, "Siguiente canción", () -> skipTrack(true));
+        mini.addView(playerNext, new LinearLayout.LayoutParams(dp(48), dp(48)));
         playerPanel.addView(mini);
 
         seekPanel = column();
@@ -1710,7 +1721,7 @@ public final class MainActivity extends Activity {
         });
         repeatToggle = addPlaybackAction(controls, "Repetir", this::showRepeatModes);
         addPlaybackAction(controls, "Cola", this::showQueue);
-        TextView options = control("⋯", "Opciones de la canción actual", this::showCurrentTrack);
+        ImageButton options = iconButton(R.drawable.ic_more, "Opciones de la canción actual", this::showCurrentTrack);
         LinearLayout.LayoutParams menuPlacement = new LinearLayout.LayoutParams(dp(48), dp(48));
         menuPlacement.leftMargin = dp(4);
         controls.addView(options, menuPlacement);
@@ -1954,8 +1965,7 @@ public final class MainActivity extends Activity {
                 playerTitle.setText("Preparando la cola…");
                 playerSubtitle.setText("");
                 playerPrevious.setEnabled(false);
-                playToggle.setText("×");
-                playToggle.setContentDescription("Cancelar la preparación de la cola");
+                updateIcon(playToggle, R.drawable.ic_close, "Cancelar la preparación de la cola");
                 playToggle.setEnabled(true);
                 playerNext.setEnabled(false);
                 seekPanel.setVisibility(View.GONE);
@@ -1976,11 +1986,10 @@ public final class MainActivity extends Activity {
         if (!TextUtils.equals(playerSubtitle.getText(), subtitle)) playerSubtitle.setText(subtitle);
         boolean pause = controller.getPlayWhenReady() && error == null
                 && controller.getPlaybackState() != Player.STATE_ENDED;
-        playToggle.setText(error != null ? "↻" : pause ? "❚❚" : "▶");
-        playToggle.setContentDescription(error != null ? "Reintentar reproducción" : pause ? "Pausar" : "Reproducir");
+        updateIcon(playToggle, error != null ? R.drawable.ic_refresh : pause ? R.drawable.ic_pause : R.drawable.ic_play,
+                error != null ? "Reintentar reproducción" : pause ? "Pausar" : "Reproducir");
         playerPrevious.setEnabled(controller.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS));
         playerNext.setEnabled(controller.hasNextMediaItem());
-        playerNext.setAlpha(controller.hasNextMediaItem() ? 1f : .45f);
         boolean shuffled = controller.getShuffleModeEnabled();
         shuffleToggle.setSelected(shuffled);
         shuffleToggle.setContentDescription(shuffled ? "Desactivar el modo aleatorio" : "Activar el modo aleatorio");
@@ -2230,7 +2239,8 @@ public final class MainActivity extends Activity {
     }
 
     private final class Row extends LinearLayout {
-        final TextView tag, title, caption, trailing, favorite;
+        final TextView tag, title, caption, trailing;
+        final ImageButton favorite;
         final AlbumArtwork.CoverView cover;
         Navidrome.Item item;
 
@@ -2258,7 +2268,7 @@ public final class MainActivity extends Activity {
             trailing = label("", 12, MUTED);
             trailing.setGravity(Gravity.CENTER);
             addView(trailing, new LayoutParams(-2, dp(42)));
-            favorite = control("♡", "Favorita", () -> changeFavorite(item));
+            favorite = iconButton(R.drawable.ic_favorites, "Añadir a favoritas", () -> changeFavorite(item));
             favorite.setFocusable(false);
             addView(favorite, new LayoutParams(dp(48), dp(48)));
         }
@@ -2286,9 +2296,9 @@ public final class MainActivity extends Activity {
                 }
                 caption.setText(description);
                 trailing.setText(data.seconds > 0 ? formatTime(data.seconds) : "");
-                favorite.setText(data.starred ? "♥" : "♡");
-                favorite.setTextColor(data.starred ? ACCENT : MUTED);
-                favorite.setContentDescription(data.starred ? "Quitar de favoritas" : "Añadir a favoritas");
+                updateIcon(favorite, data.starred ? R.drawable.ic_favorite_filled : R.drawable.ic_favorites,
+                        data.starred ? "Quitar de favoritas" : "Añadir a favoritas");
+                favorite.setImageTintList(data.starred ? ACTIVE_FAVORITE_TINT : FAVORITE_TINT);
                 favorite.setEnabled(!changingFavorites.contains(data.id));
                 favorite.setVisibility(destination.section == Section.HISTORY ? View.GONE : View.VISIBLE);
             } else {
@@ -2358,17 +2368,31 @@ public final class MainActivity extends Activity {
         view.setBackground(touch(primary ? ACCENT : SURFACE, 9));
         view.setOnClickListener(v -> click.run());
         view.setFocusable(true);
+        view.setAccessibilityDelegate(BUTTON_ACCESSIBILITY);
         return view;
     }
 
-    private TextView control(String glyph, String description, Runnable click) {
-        TextView view = label(glyph, 23, TEXT);
-        view.setGravity(Gravity.CENTER);
-        view.setContentDescription(description);
-        view.setBackground(touch(Color.TRANSPARENT, 9));
+    private ImageButton iconButton(int resource, String description, Runnable click) {
+        ImageButton view = new ImageButton(this);
+        view.setPadding(0, 0, 0, 0);
+        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        view.setImageTintList(ICON_TINT);
+        view.setBackground(touch(Color.TRANSPARENT, 12));
         view.setOnClickListener(v -> click.run());
         view.setFocusable(true);
+        updateIcon(view, resource, description);
         return view;
+    }
+
+    private static void updateIcon(ImageButton view, int resource, String description) {
+        if (!(view.getTag() instanceof Integer current) || current != resource) {
+            view.setImageResource(resource);
+            view.setTag(resource);
+        }
+        if (!TextUtils.equals(view.getContentDescription(), description)) {
+            view.setContentDescription(description);
+            view.setTooltipText(description);
+        }
     }
 
     private GradientDrawable round(int color, int radius) {
