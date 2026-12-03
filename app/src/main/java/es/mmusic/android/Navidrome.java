@@ -143,6 +143,7 @@ final class Navidrome {
 
     static final class Result {
         Item parent;
+        int rankingRows;
         final ArrayList<Item> items = new ArrayList<>();
         final ArrayList<ArtistGroup> artistGroups = new ArrayList<>();
     }
@@ -267,14 +268,11 @@ final class Navidrome {
     List<Item> mostPlayed() throws IOException {
         PriorityQueue<Item> best = new PriorityQueue<>(RANK_LIMIT, BY_PLAYS.reversed());
         for (int offset = 0; ; ) {
-            List<Item> page = request("search3", "searchResult3", "query", "",
+            Result page = request("search3", "searchResult3", true, "query", "",
                     "artistCount", "0", "albumCount", "0", "songCount", "" + RANK_PAGE,
-                    "songOffset", "" + offset).items;
-            int songs = 0;
-            for (Item item : page) {
-                if (item.kind != Kind.SONG) continue;
-                songs++;
-                if (item.plays <= 0) continue;
+                    "songOffset", "" + offset);
+            if (page.rankingRows == 0) break;
+            for (Item item : page.items) {
                 if (best.size() < RANK_LIMIT) {
                     best.add(item);
                 } else if (BY_PLAYS.compare(item, best.peek()) < 0) {
@@ -282,8 +280,7 @@ final class Navidrome {
                     best.add(item);
                 }
             }
-            if (songs == 0) break;
-            offset += songs;
+            offset += page.rankingRows;
         }
         ArrayList<Item> ranked = new ArrayList<>(best);
         ranked.sort(BY_PLAYS);
@@ -333,6 +330,10 @@ final class Navidrome {
     }
 
     private Result request(String method, String section, String... pairs) throws IOException {
+        return request(method, section, false, pairs);
+    }
+
+    private Result request(String method, String section, boolean rankedOnly, String... pairs) throws IOException {
         checkRequest();
         HttpURLConnection connection = connect(endpoint(method, true, pairs));
         try {
@@ -347,7 +348,7 @@ final class Navidrome {
                 throw new ApiException("El servidor respondió con HTTP " + status + ".");
             }
             try (InputStream input = connection.getInputStream()) {
-                Result result = parse(input, section);
+                Result result = parse(input, section, rankedOnly);
                 checkRequest();
                 return result;
             }
@@ -363,7 +364,11 @@ final class Navidrome {
     }
 
     static Result parse(InputStream input, String section) throws IOException {
-        Response handler = new Response(section);
+        return parse(input, section, false);
+    }
+
+    private static Result parse(InputStream input, String section, boolean rankedOnly) throws IOException {
+        Response handler = new Response(section, rankedOnly);
         try {
             SAXParserFactory factory = SAXParserFactory.newInstance();
             factory.setNamespaceAware(true);
@@ -394,6 +399,7 @@ final class Navidrome {
     private static final class Response extends DefaultHandler2 {
         final Result result = new Result();
         final String section;
+        final boolean rankedOnly;
         final Deque<String> path = new ArrayDeque<>();
         String status = "", error = "";
         String artistGroup;
@@ -401,8 +407,9 @@ final class Navidrome {
         int genreSongs;
         boolean found, newArtistGroup;
 
-        Response(String section) {
+        Response(String section, boolean rankedOnly) {
             this.section = section;
+            this.rankedOnly = rankedOnly;
         }
 
         @Override public void startDTD(String name, String publicId, String systemId) throws SAXException {
@@ -446,7 +453,13 @@ final class Navidrome {
                 genreSongs = (int) number(a, "songCount");
             }
             boolean groupedArtist = depth == 3 && artistGroup != null && "index".equals(path.peek());
-            if (kind != null && !value(a, "id").isEmpty()
+            boolean include = !rankedOnly;
+            if (rankedOnly && kind == Kind.SONG && depth == 2 && section.equals(path.peek())) {
+                // The next offset includes unplayed tracks even though they never enter the ranking.
+                result.rankingRows++;
+                include = number(a, "playCount") > 0;
+            }
+            if (include && kind != null && !value(a, "id").isEmpty()
                     && (depth == 2 && section.equals(path.peek()) || groupedArtist)) {
                 if (!section.equals("artists") || kind == Kind.ARTIST) {
                     if (groupedArtist && newArtistGroup) {

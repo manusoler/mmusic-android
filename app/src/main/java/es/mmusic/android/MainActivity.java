@@ -95,6 +95,7 @@ public final class MainActivity extends Activity {
         }
     };
     private static final long CACHE_MS = 5 * 60_000L;
+    private static final long RANK_CACHE_MS = 30 * 60_000L;
     private static final int PREFETCH_ITEMS = 8;
     private static final int SEARCH_DELAY_MS = 350;
     private static final int SEARCH_PAGE = 30;
@@ -159,6 +160,8 @@ public final class MainActivity extends Activity {
     private ListeningHistory listeningHistory;
     private QueueStore savedQueue;
     private TextView previewNotice, newPlaylistButton;
+    private TextView rankStatus;
+    private ImageButton refreshRankButton;
     private CatalogCache pages;
     private LruCache<ScrollKey, Scroll> positions;
     private final ArrayDeque<Destination> history = new ArrayDeque<>();
@@ -387,10 +390,13 @@ public final class MainActivity extends Activity {
         restorePlayerIfNeeded();
         if (pendingLoad != null) {
             LoadMode mode = pendingLoad;
-            if (mode == LoadMode.FIRST_PAGE && rows == null) showLoading();
+            if (mode == LoadMode.FIRST_PAGE && rows == null && rankStatus == null) showLoading();
             load(mode);
             if (mode == LoadMode.NEXT_PAGE) updateMore();
             else if (page != null && page.saved && rows != null) updatePreviewNotice();
+        } else if (!setup && destination != null && destination.section == Section.RANK
+                && page != null && rankExpired(page)) {
+            refreshRank();
         }
     }
 
@@ -590,7 +596,10 @@ public final class MainActivity extends Activity {
         setup = false;
         destination = target;
         Page cached = pages.get(target);
-        if (cached != null && (allowCache || SystemClock.elapsedRealtime() - cached.loadedAt < CACHE_MS)) {
+        if (cached != null && target.section == Section.RANK) {
+            showPage(cached);
+            if (rankExpired(cached)) refreshRank();
+        } else if (cached != null && (allowCache || SystemClock.elapsedRealtime() - cached.loadedAt < CACHE_MS)) {
             showPage(cached);
         } else if (target.section == Section.SEARCH && target.id.isEmpty()) {
             showPage(new Page(null, Collections.emptyList(), false, SystemClock.elapsedRealtime()));
@@ -598,6 +607,24 @@ public final class MainActivity extends Activity {
             page = null;
             showLoading();
             load(LoadMode.FIRST_PAGE);
+        }
+    }
+
+    private static boolean rankExpired(Page ranked) {
+        return SystemClock.elapsedRealtime() - ranked.loadedAt >= RANK_CACHE_MS;
+    }
+
+    private void refreshRank() {
+        if (pendingLoad != null) return;
+        if (page == null) showLoading();
+        load(LoadMode.FIRST_PAGE);
+    }
+
+    private void updateRankStatus() {
+        boolean refreshing = pendingLoad != null;
+        if (refreshRankButton != null) refreshRankButton.setEnabled(!refreshing);
+        if (rankStatus != null) {
+            rankStatus.setText(refreshing ? "Actualizando clasificación…" : "Tus 50 canciones con más reproducciones");
         }
     }
 
@@ -643,6 +670,7 @@ public final class MainActivity extends Activity {
     private void load(LoadMode mode) {
         cancelLoad();
         pendingLoad = mode;
+        if (destination.section == Section.RANK) updateRankStatus();
         if (!started) return;
         boolean append = mode == LoadMode.NEXT_PAGE;
         int generation = loadGeneration;
@@ -671,7 +699,7 @@ public final class MainActivity extends Activity {
                         rows.notifyDataSetChanged();
                         updateMore();
                     } else {
-                        if (page != null && page.saved) rememberScroll();
+                        if (page != null && (page.saved || target.section == Section.RANK)) rememberScroll();
                         showPage(loaded);
                     }
                 });
@@ -696,6 +724,9 @@ public final class MainActivity extends Activity {
                         toast(message);
                     } else if (page != null && page.saved) {
                         updatePreviewNotice();
+                        toast(message);
+                    } else if (target.section == Section.RANK && rankStatus != null) {
+                        updateRankStatus();
                         toast(message);
                     } else {
                         prepareResults();
@@ -812,8 +843,9 @@ public final class MainActivity extends Activity {
             updatePreviewNotice();
         }
         if (destination.section == Section.RANK) {
-            TextView description = label("Tus 50 canciones con más reproducciones", 14, MUTED);
-            rootBody.addView(description);
+            rankStatus = label("", 14, MUTED);
+            rootBody.addView(rankStatus);
+            updateRankStatus();
         }
         if (data.parent != null) addDetail(data.parent);
         List<Navidrome.Item> playable = switch (destination.section) {
@@ -1382,6 +1414,8 @@ public final class MainActivity extends Activity {
         createRoot();
         list = null;
         rows = null;
+        rankStatus = null;
+        refreshRankButton = null;
         newPlaylistButton = null;
         searchBody = null;
         searchInput = null;
@@ -1435,11 +1469,17 @@ public final class MainActivity extends Activity {
                     discovery ? this::refreshCurrentPage : this::openDiscovery),
                     new LinearLayout.LayoutParams(-2, dp(44)));
             rootBody.addView(libraryHeading);
-        } else if (destination.section == Section.PLAYLISTS) {
+        } else if (destination.section == Section.PLAYLISTS || destination.section == Section.RANK) {
             LinearLayout listHeading = line();
             listHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-            listHeading.addView(iconButton(R.drawable.ic_refresh, "Actualizar listas", this::refreshCurrentPage),
-                    new LinearLayout.LayoutParams(dp(48), dp(48)));
+            ImageButton refresh;
+            if (destination.section == Section.RANK) {
+                refreshRankButton = iconButton(R.drawable.ic_refresh, "Actualizar más oídas", this::refreshRank);
+                refresh = refreshRankButton;
+            } else {
+                refresh = iconButton(R.drawable.ic_refresh, "Actualizar listas", this::refreshCurrentPage);
+            }
+            listHeading.addView(refresh, new LinearLayout.LayoutParams(dp(48), dp(48)));
             rootBody.addView(listHeading);
         } else if (destination.section == Section.ARTISTS && page != null && page.artistIndex.sections().length > 1) {
             LinearLayout artistHeading = line();

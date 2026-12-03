@@ -197,7 +197,13 @@ public final class MMusicApiSmoke {
         require(params.get("artistCount").equals("0") && params.get("albumCount").equals("0"), "ranking requests tracks only");
         StringBuilder xml = new StringBuilder("<searchResult3>");
         for (int i = offset; i < Math.min(offset + 100, 360); i++) {
-            xml.append("<song id='").append(i).append("' playCount='").append(i).append("'/>");
+            if (i == 42) {
+                xml.append("<song playCount='9'/>");
+            } else if (i < 100) {
+                xml.append("<song id='").append(i).append("'/>");
+            } else {
+                xml.append("<song id='").append(i).append("' playCount='").append(i).append("'/>");
+            }
         }
         return xml.append("</searchResult3>").toString();
     }
