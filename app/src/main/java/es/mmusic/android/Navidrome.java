@@ -3,6 +3,7 @@ package es.mmusic.android;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -234,6 +235,12 @@ final class Navidrome {
         request("createPlaylist", "", "name", name, "songId", songId);
     }
 
+    void createPlaylist(String name, List<String> songIds) throws IOException {
+        StringBuilder form = parameters(true, "name", name);
+        for (String id : songIds) form.append("&songId=").append(encode(id));
+        exchange(restPath("createPlaylist"), "", false, form.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
     Result playlist(String id) throws IOException {
         return request("getPlaylist", "playlist", "id", id);
     }
@@ -330,18 +337,25 @@ final class Navidrome {
     }
 
     String endpoint(String method, boolean xml, String... pairs) {
+        return restPath(method) + "?" + parameters(xml, pairs);
+    }
+
+    private String restPath(String method) {
+        return server + "/rest/" + method + ".view";
+    }
+
+    private StringBuilder parameters(boolean xml, String... pairs) {
         byte[] nonce = new byte[12];
         RANDOM.nextBytes(nonce);
         String salt = hex(nonce);
         String token = digest("MD5", password + salt);
-        StringBuilder url = new StringBuilder(server).append("/rest/").append(method)
-                .append(".view?u=").append(encode(user)).append("&s=").append(salt)
+        StringBuilder form = new StringBuilder("u=").append(encode(user)).append("&s=").append(salt)
                 .append("&t=").append(token).append("&v=1.16.1&c=MMusic");
-        if (xml) url.append("&f=xml");
+        if (xml) form.append("&f=xml");
         for (int i = 0; i < pairs.length; i += 2) {
-            url.append('&').append(pairs[i]).append('=').append(encode(pairs[i + 1]));
+            form.append('&').append(pairs[i]).append('=').append(encode(pairs[i + 1]));
         }
-        return url.toString();
+        return form;
     }
 
     static HttpURLConnection connect(String address) throws IOException {
@@ -357,11 +371,24 @@ final class Navidrome {
     }
 
     private Result request(String method, String section, boolean rankedOnly, String... pairs) throws IOException {
+        return exchange(endpoint(method, true, pairs), section, rankedOnly, null);
+    }
+
+    private Result exchange(String address, String section, boolean rankedOnly, byte[] form) throws IOException {
         checkRequest();
-        HttpURLConnection connection = connect(endpoint(method, true, pairs));
+        HttpURLConnection connection = connect(address);
         try {
             if (cancellation != null) cancellation.attach(connection);
             checkRequest();
+            if (form != null) {
+                connection.setRequestMethod("POST");
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+                connection.setFixedLengthStreamingMode(form.length);
+                try (OutputStream output = connection.getOutputStream()) {
+                    output.write(form);
+                }
+            }
             int status = connection.getResponseCode();
             checkRequest();
             if (status < 200 || status >= 300) {

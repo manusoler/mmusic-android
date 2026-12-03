@@ -235,6 +235,7 @@ public final class MainActivity extends Activity {
     private boolean reconnectAttempted;
     private final Runnable reconnectPlayer = this::connectPlayer;
     private AlertDialog queueDialog, queueTrackDialog;
+    private boolean savingQueuePlaylist;
     private QueueRows queueRows;
     private AlertDialog trackDialog;
     private LyricsRows lyricsRows;
@@ -1377,12 +1378,19 @@ public final class MainActivity extends Activity {
 
     private void showNewPlaylist() {
         Destination picker = destination;
+        showPlaylistName("Nueva lista", "", title -> {
+            if (destination == picker) saveToServerPlaylist("", title, account -> account.createPlaylist(title, picker.id));
+        });
+    }
+
+    private AlertDialog showPlaylistName(String dialogTitle, String description, Consumer<String> create) {
         LinearLayout form = column();
         form.setPadding(dp(20), dp(10), dp(20), 0);
+        if (!description.isEmpty()) form.addView(label(description, 15, MUTED));
         EditText name = input("Nombre de la lista", InputType.TYPE_CLASS_TEXT, "");
         name.setFilters(new InputFilter[] {new InputFilter.LengthFilter(120)});
         form.addView(name, new LinearLayout.LayoutParams(-1, dp(52)));
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Nueva lista").setView(form)
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(dialogTitle).setView(form)
                 .setNegativeButton("Cancelar", null).setPositiveButton("Crear", null).create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -1391,10 +1399,11 @@ public final class MainActivity extends Activity {
                 name.setError("Introduce un nombre");
                 return;
             }
-            if (destination == picker) saveToServerPlaylist("", title, account -> account.createPlaylist(title, picker.id));
+            create.accept(title);
             dialog.dismiss();
         });
         name.requestFocus();
+        return dialog;
     }
 
     @FunctionalInterface
@@ -2103,6 +2112,7 @@ public final class MainActivity extends Activity {
                 favoriteTab = FavoriteTab.SONGS;
                 recentLyrics.evictAll();
                 savingPlaylistSongs.clear();
+                savingQueuePlaylist = false;
                 select(Section.ALBUMS);
                 restorePlayerIfNeeded();
             });
@@ -2644,6 +2654,7 @@ public final class MainActivity extends Activity {
                     if (player.getPlaybackState() == Player.STATE_IDLE) player.prepare();
                     player.play();
                 })
+                .setPositiveButton("Guardar lista", null)
                 .setNeutralButton("Pista actual", null)
                 .setNegativeButton("Cerrar", null)
                 .create();
@@ -2654,12 +2665,78 @@ public final class MainActivity extends Activity {
             queueRows = null;
         });
         queueDialog.show();
+        setQueueSaveEnabled(!savingQueuePlaylist);
+        queueDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> showSaveQueuePlaylist(player));
         ListView queueList = queueDialog.getListView();
         queueList.setSelectionFromTop(adapter.currentRow(), 0);
         queueDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v ->
                 queueList.setSelectionFromTop(adapter.currentRow(), 0));
         queueList.setOnItemLongClickListener((parent, view, position, id) ->
                 showQueueActions(player, adapter, position));
+    }
+
+    private void showSaveQueuePlaylist(MediaController player) {
+        if (savingQueuePlaylist || controller != player || queueTrackDialog != null) return;
+        Timeline timeline = player.getCurrentTimeline();
+        if (timeline.isEmpty()) return;
+        boolean shuffled = player.getShuffleModeEnabled();
+        Navidrome account = api;
+        queueTrackDialog = showPlaylistName("Guardar cola en Navidrome", songCount(timeline.getWindowCount()),
+                title -> saveQueuePlaylist(account, timeline, shuffled, title));
+        queueTrackDialog.setOnDismissListener(dialog -> {
+            if (queueTrackDialog == dialog) queueTrackDialog = null;
+        });
+    }
+
+    private void saveQueuePlaylist(Navidrome account, Timeline timeline, boolean shuffled, String title) {
+        if (savingQueuePlaylist || account != api) return;
+        savingQueuePlaylist = true;
+        setQueueSaveEnabled(false);
+        changes.execute(() -> {
+            String problem = null;
+            try {
+                account.createPlaylist(title, queuedSongIds(timeline, shuffled, account.identity));
+            } catch (IOException failure) {
+                problem = connectionError(failure);
+            }
+            String result = problem;
+            main.post(() -> {
+                if (isDestroyed() || account != api) return;
+                savingQueuePlaylist = false;
+                setQueueSaveEnabled(true);
+                if (result != null) {
+                    toast(result);
+                    return;
+                }
+                pages.remove(new Destination(Section.PLAYLISTS, "", Section.PLAYLISTS.label));
+                toast("Lista creada: " + title);
+                if (started && !setup && destination.section == Section.PLAYLISTS) refreshCurrentPage();
+            });
+        });
+    }
+
+    private void setQueueSaveEnabled(boolean enabled) {
+        if (queueDialog != null) {
+            TextView save = queueDialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            save.setEnabled(enabled);
+            save.setText(enabled ? "Guardar lista" : "Guardando…");
+        }
+    }
+
+    private static List<String> queuedSongIds(Timeline timeline, boolean shuffled, String account) throws IOException {
+        ArrayList<String> ids = new ArrayList<>(timeline.getWindowCount());
+        Timeline.Window window = new Timeline.Window();
+        int index = timeline.getFirstWindowIndex(shuffled);
+        while (index != C.INDEX_UNSET) {
+            MediaItem item = timeline.getWindow(index, window).mediaItem;
+            Uri uri = item.requestMetadata.mediaUri;
+            if (uri == null || !account.equals(uri.getAuthority()) || item.mediaId.isEmpty()) {
+                throw new Navidrome.ApiException("La cola contiene pistas de otra conexión.");
+            }
+            ids.add(item.mediaId);
+            index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, shuffled);
+        }
+        return ids;
     }
 
     private boolean showQueueActions(MediaController player, QueueRows adapter, int row) {

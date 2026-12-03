@@ -1,6 +1,7 @@
 package es.mmusic.android;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -24,12 +25,20 @@ public final class MMusicApiSmoke {
         URL.setURLStreamHandlerFactory(protocol -> !"http".equals(protocol) ? null : new URLStreamHandler() {
             @Override protected HttpURLConnection openConnection(URL url) {
                 return new HttpURLConnection(url) {
+                    private final ByteArrayOutputStream postedForm = new ByteArrayOutputStream();
                     @Override public int getResponseCode() { return 200; }
                     @Override public void connect() {}
                     @Override public void disconnect() {}
                     @Override public boolean usingProxy() { return false; }
+                    @Override public ByteArrayOutputStream getOutputStream() {
+                        require(getRequestMethod().equals("POST") && getDoOutput(), "playlist is posted");
+                        require("application/x-www-form-urlencoded".equals(getRequestProperty("Content-Type")),
+                                "playlist uses form encoding");
+                        return postedForm;
+                    }
                     @Override public ByteArrayInputStream getInputStream() throws IOException {
-                        return bytes(answer(url));
+                        return bytes(answer(url, getRequestMethod().equals("POST")
+                                ? postedForm.toString(StandardCharsets.UTF_8) : null));
                     }
                 };
             }
@@ -128,6 +137,7 @@ public final class MMusicApiSmoke {
         require(editable.size() == 1 && editable.get(0).id.equals("own"), "foreign and readonly playlists excluded");
         api.addToPlaylist("own+list", "s+3");
         api.createPlaylist("Selección & verano", "s+3");
+        api.createPlaylist("Cola & sábado", List.of("s+3", "a/b+ c", "s+3", "última"));
         Navidrome.Result detail = api.playlist("p+1");
         require(detail.parent.id.equals(playlist.id) && detail.items.size() == 3
                 && detail.items.get(0).id.equals("b") && detail.items.get(1).id.equals("a")
@@ -154,11 +164,11 @@ public final class MMusicApiSmoke {
         System.out.println("OK — authentication, proxy URL, artist and album navigation, disc groups, search, favorites, playlists, full ranking, scrobble and invalid XML.");
     }
 
-    private static String answer(URL url) throws IOException {
+    private static String answer(URL url, String form) throws IOException {
         require(url.getPath().startsWith("/music/rest/"), "base URL prefix retained");
         String method = url.getPath().substring("/music/rest/".length()).replace(".view", "");
         METHODS.add(method);
-        Map<String, String> params = query(url);
+        Map<String, String> params = form == null ? query(url) : parameters(form);
         require(params.get("u").equals("Mix + User") && params.get("f").equals("xml"), "encoded user and response format");
         try {
             String expected = HexFormat.of().formatHex(MessageDigest.getInstance("MD5")
@@ -226,9 +236,23 @@ public final class MMusicApiSmoke {
                     + "<playlist id='smart' name='Automática' owner='Mix + User' readonly='true'/>"
                     + "<playlist id='own' name='Edición' owner='mix + user'/></playlists>";
             case "createPlaylist" -> {
-                require(params.get("name").equals("Selección & verano") && params.get("songId").equals("s+3")
-                        && !params.containsKey("playlistId"), "create a new playlist with the selected song");
-                yield "<playlist id='created' name='Selección &amp; verano'/>";
+                require(!params.containsKey("playlistId"), "create a new playlist");
+                if (form == null) {
+                    require(params.get("name").equals("Selección & verano") && params.get("songId").equals("s+3"),
+                            "create a playlist with the selected song");
+                } else {
+                    require(url.getQuery() == null && params.get("name").equals("Cola & sábado"),
+                            "bulk creation sends the name and authentication in the body");
+                    List<String> postedIds = new ArrayList<>();
+                    for (String field : form.split("&")) {
+                        if (field.startsWith("songId=")) {
+                            postedIds.add(URLDecoder.decode(field.substring("songId=".length()), StandardCharsets.UTF_8));
+                        }
+                    }
+                    require(postedIds.equals(List.of("s+3", "a/b+ c", "s+3", "última")),
+                            "bulk creation preserves order and repeated track IDs");
+                }
+                yield "<playlist id='created'/>";
             }
             case "updatePlaylist" -> {
                 require(params.get("playlistId").equals("own+list") && params.get("songIdToAdd").equals("s+3")
@@ -283,8 +307,12 @@ public final class MMusicApiSmoke {
     }
 
     private static Map<String, String> query(URL url) {
+        return parameters(url.getQuery());
+    }
+
+    private static Map<String, String> parameters(String body) {
         Map<String, String> parameters = new HashMap<>();
-        for (String part : url.getQuery().split("&")) {
+        for (String part : body.split("&")) {
             String[] pair = part.split("=", 2);
             parameters.put(pair[0], URLDecoder.decode(pair[1], StandardCharsets.UTF_8));
         }
