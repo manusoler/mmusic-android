@@ -83,6 +83,7 @@ public final class MainActivity extends Activity {
     private static final int PREFETCH_ITEMS = 8;
     private static final int SEARCH_DELAY_MS = 350;
     private static final int SEARCH_PAGE = 30;
+    private static final int INLINE_QUEUE_SIZE = 64;
 
     private enum Section {
         ALBUMS("Álbumes"), ARTISTS("Artistas"), FAVORITES("Favoritas"), RANK("Más oídas"), HISTORY("Recientes"),
@@ -131,6 +132,8 @@ public final class MainActivity extends Activity {
     private final ThreadPoolExecutor catalog = new ThreadPoolExecutor(
             2, 2, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
     private final ExecutorService changes = Executors.newSingleThreadExecutor();
+    private final ThreadPoolExecutor playlistPreparation = new ThreadPoolExecutor(
+            0, 1, 15, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
     private final ThreadPoolExecutor disconnects = new ThreadPoolExecutor(
             2, 2, 15, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
     private CatalogMemory memory;
@@ -181,6 +184,9 @@ public final class MainActivity extends Activity {
     private AlertDialog queueDialog;
     private QueueRows queueRows;
     private Runnable pendingPlayback;
+    private final ArrayList<Runnable> queuedEdits = new ArrayList<>();
+    private Future<?> queuePreparation;
+    private int queueGeneration;
     private final Runnable progress = this::updateProgress;
     private final Player.Listener listener = new Player.Listener() {
         @Override public void onTimelineChanged(Timeline timeline, int reason) {
@@ -359,6 +365,7 @@ public final class MainActivity extends Activity {
             cancelLoad();
             reloadOnStart = true;
         }
+        cancelQueuePreparation();
         pendingPlayback = null;
         main.removeCallbacks(reconnectPlayer);
         if (controller != null) controller.removeListener(listener);
@@ -384,6 +391,8 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         cancelLoad();
         catalog.shutdownNow();
+        cancelQueuePreparation();
+        playlistPreparation.shutdownNow();
         disconnects.shutdown();
         artwork.close(isChangingConfigurations());
         changes.shutdown();
@@ -965,6 +974,11 @@ public final class MainActivity extends Activity {
                 toast("No se pudo añadir la canción a la cola.");
             }, command -> main.post(command));
         };
+        if (queuePreparation != null) queuedEdits.add(action);
+        else runPlaybackAction(action);
+    }
+
+    private void runPlaybackAction(Runnable action) {
         if (controller != null) {
             action.run();
         } else {
@@ -977,25 +991,61 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void cancelQueuePreparation() {
+        queueGeneration++;
+        queuedEdits.clear();
+        if (queuePreparation != null) {
+            queuePreparation.cancel(true);
+            if (queuePreparation instanceof Runnable scheduled) playlistPreparation.remove(scheduled);
+            queuePreparation = null;
+        }
+    }
+
     private void play(List<Navidrome.Item> tracks, int index, boolean random) {
         if (tracks.isEmpty()) return;
-        Runnable action = () -> {
-            ArrayList<MediaItem> queue = new ArrayList<>(tracks.size());
-            for (Navidrome.Item song : tracks) {
-                queue.add(MusicTrack.item(api.identity, song.id, song.name, song.artist, song.album, song.cover));
-            }
+        cancelQueuePreparation();
+        pendingPlayback = null;
+        Navidrome account = api;
+        if (tracks.size() <= INLINE_QUEUE_SIZE) {
+            startPreparedQueue(account, makeQueue(account, tracks), index, random);
+            return;
+        }
+
+        int generation = queueGeneration;
+        queuePreparation = playlistPreparation.submit(() -> {
+            List<MediaItem> items = makeQueue(account, tracks);
+            if (items == null) return;
+            main.post(() -> {
+                if (generation != queueGeneration || !started || account != api) return;
+                queuePreparation = null;
+                startPreparedQueue(account, items, index, random);
+                for (Runnable edit : queuedEdits) runPlaybackAction(edit);
+                queuedEdits.clear();
+                updatePlayer();
+            });
+        });
+        updatePlayer();
+    }
+
+    private static List<MediaItem> makeQueue(Navidrome account, List<Navidrome.Item> tracks) {
+        ArrayList<MediaItem> items = new ArrayList<>(tracks.size());
+        for (Navidrome.Item track : tracks) {
+            if (Thread.currentThread().isInterrupted()) return null;
+            items.add(MusicTrack.item(account.identity, track.id, track.name, track.artist, track.album, track.cover));
+        }
+        return items;
+    }
+
+    private void startPreparedQueue(Navidrome account, List<MediaItem> queue, int index, boolean random) {
+        if (queue == null) return;
+        runPlaybackAction(() -> {
+            if (account != api) return;
             controller.setShuffleModeEnabled(random);
             if (random) controller.setMediaItems(queue, true);
             else controller.setMediaItems(queue, index, 0);
             controller.prepare();
             controller.play();
-        };
-        if (controller == null) {
-            pendingPlayback = action;
-            connectPlayer();
-        } else {
-            action.run();
-        }
+        });
     }
 
     private LinearLayout rootBody;
@@ -1416,6 +1466,8 @@ public final class MainActivity extends Activity {
                 if (failure != null) {
                     connectionFailed(button, status, failure);
                 } else {
+                    cancelQueuePreparation();
+                    pendingPlayback = null;
                     if (controller != null) {
                         controller.stop();
                         controller.clearMediaItems();
@@ -1591,6 +1643,11 @@ public final class MainActivity extends Activity {
     }
 
     private void togglePlayback() {
+        if (queuePreparation != null && (controller == null || controller.getCurrentMediaItem() == null)) {
+            cancelQueuePreparation();
+            updatePlayer();
+            return;
+        }
         if (controller == null) return;
         PlaybackException error = controller.getPlayerError();
         if (error != null && error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
@@ -1616,17 +1673,30 @@ public final class MainActivity extends Activity {
         main.removeCallbacks(progress);
         if (playerPanel == null) return;
         MediaItem current = controller == null ? null : controller.getCurrentMediaItem();
-        playerPanel.setVisibility(current != null ? View.VISIBLE : View.GONE);
+        boolean preparing = queuePreparation != null;
+        playerPanel.setVisibility(current != null || preparing ? View.VISIBLE : View.GONE);
         if (current == null) {
             playerCover.bind(api, "", dp(42));
+            if (preparing) {
+                playerTitle.setText("Preparando la cola…");
+                playerSubtitle.setText("");
+                playerPrevious.setEnabled(false);
+                playToggle.setText("×");
+                playToggle.setContentDescription("Cancelar la preparación de la cola");
+                playToggle.setEnabled(true);
+                playerNext.setEnabled(false);
+                seekPanel.setVisibility(View.GONE);
+            }
             return;
         }
+        playToggle.setEnabled(true);
         Uri itemUri = current.requestMetadata.mediaUri;
         String cover = itemUri != null && api.identity.equals(itemUri.getAuthority()) ? MusicTrack.artworkId(itemUri) : "";
         playerCover.bind(api, cover, dp(42));
         MediaMetadata metadata = controller.getMediaMetadata();
         PlaybackException error = controller.getPlayerError();
-        CharSequence subtitle = error != null ? playbackError(error)
+        CharSequence subtitle = preparing ? "Preparando la cola…"
+                : error != null ? playbackError(error)
                 : controller.getPlaybackState() == Player.STATE_BUFFERING ? "Cargando audio…"
                 : TextUtils.isEmpty(metadata.artist) ? metadata.albumTitle : metadata.artist;
         if (!TextUtils.equals(playerTitle.getText(), metadata.title)) playerTitle.setText(metadata.title);
