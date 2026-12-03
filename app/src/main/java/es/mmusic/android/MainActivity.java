@@ -182,6 +182,7 @@ public final class MainActivity extends Activity {
     private int loadGeneration;
     private boolean started, setup, connecting, expanded, dragging, reloadOnStart, pageLoadFailed;
     private boolean gridAlbums, nearListEnd, searchScheduled, firstContentReported;
+    private String trackFilterQuery = "";
     private EditText searchInput;
     private LinearLayout searchFilters, searchBody;
     private final Runnable delayedSearch = this::runSearch;
@@ -299,6 +300,7 @@ public final class MainActivity extends Activity {
         state.putParcelableArrayList("back", back);
         state.putBoolean("playerExpanded", expanded);
         state.putBoolean("serverForm", setup);
+        state.putString("trackFilter", trackFilterQuery);
         if (destination.section == Section.SEARCH && searchInput != null) {
             state.putInt("queryStart", searchInput.getSelectionStart());
             state.putInt("queryEnd", searchInput.getSelectionEnd());
@@ -335,6 +337,7 @@ public final class MainActivity extends Activity {
             }
         }
         expanded = state.getBoolean("playerExpanded");
+        trackFilterQuery = state.getString("trackFilter", "");
         if (state.getBoolean("serverForm")) {
             destination = target;
             showSetup("");
@@ -571,6 +574,7 @@ public final class MainActivity extends Activity {
 
     private void navigate(Destination target, boolean allowCache) {
         rememberScroll();
+        if (destination != null && !target.equals(destination)) trackFilterQuery = "";
         cancelLoad();
         reloadOnStart = false;
         pageLoadFailed = false;
@@ -590,7 +594,7 @@ public final class MainActivity extends Activity {
     }
 
     private void rememberScroll() {
-        if (list != null && list.getChildCount() != 0) {
+        if (list != null && trackFilterQuery.isEmpty() && list.getChildCount() != 0) {
             positions.put(scrollKey(), new Scroll(list.getFirstVisiblePosition(),
                     list.getChildAt(0).getTop() - list.getPaddingTop()));
         }
@@ -803,16 +807,21 @@ public final class MainActivity extends Activity {
             case ALBUM, FAVORITES, RANK, HISTORY, SEARCH, PLAYLIST, DISCOVERY -> songs(data.items);
             default -> Collections.emptyList();
         };
+        boolean filterable = !playable.isEmpty() && (destination.section == Section.PLAYLIST
+                || destination.section == Section.FAVORITES);
+        TextView playButton = null;
+        TextView shuffleButton = null;
         if (!playable.isEmpty() && (destination.section == Section.ALBUM
                 || destination.section == Section.FAVORITES || destination.section == Section.RANK
                 || destination.section == Section.PLAYLIST || destination.section == Section.HISTORY)) {
             LinearLayout actions = line();
             actions.setPadding(0, dp(12), 0, dp(8));
-            actions.addView(button("Reproducir", true, () -> play(playable, 0, false)),
-                    new LinearLayout.LayoutParams(0, dp(48), 1));
+            playButton = button("Reproducir", true, () -> play(filterable ? rows.items : playable, 0, false));
+            actions.addView(playButton, new LinearLayout.LayoutParams(0, dp(48), 1));
             LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, dp(48), 1);
             second.leftMargin = dp(8);
-            actions.addView(button("Aleatorio", false, () -> play(playable, 0, true)), second);
+            shuffleButton = button("Aleatorio", false, () -> play(filterable ? rows.items : playable, 0, true));
+            actions.addView(shuffleButton, second);
             rootBody.addView(actions);
         }
         if (destination.section == Section.DISCOVERY && !playable.isEmpty()) {
@@ -852,19 +861,20 @@ public final class MainActivity extends Activity {
         }
         list.setClipToPadding(false);
         list.setPadding(0, dp(5), 0, dp(4));
-        rows = new Rows(data.items, grid, data.artistIndex);
+        rows = new Rows(filterable ? playable : data.items, grid, data.artistIndex);
         list.setAdapter(rows);
         if (data.artistIndex.sections().length > 1) list.setFastScrollEnabled(true);
         Scroll scroll = positions.get(scrollKey());
-        if (scroll != null && scroll.row < data.items.size()) list.setSelectionFromTop(scroll.row, scroll.top);
+        if (scroll != null && scroll.row < rows.getCount()) list.setSelectionFromTop(scroll.row, scroll.top);
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (position >= rows.items.size()) return;
             Navidrome.Item item = rows.items.get(position);
             if (destination.section == Section.PLAYLIST_PICKER) {
                 addToServerPlaylist(item);
             } else if (item.kind == Navidrome.Kind.SONG) {
-                List<Navidrome.Item> queue = destination.section == Section.SEARCH ? songs(rows.items) : playable;
-                int index = queue.indexOf(item);
+                List<Navidrome.Item> queue = filterable ? rows.items
+                        : destination.section == Section.SEARCH ? songs(rows.items) : playable;
+                int index = filterable ? position : queue.indexOf(item);
                 if (index >= 0) play(queue, index, false);
             } else {
                 open(item);
@@ -878,9 +888,109 @@ public final class MainActivity extends Activity {
                 return true;
             });
         }
+        if (filterable) addTrackFilter(playable, list, rows, playButton, shuffleButton);
         rootBody.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         if (destination.section == Section.ALBUMS || data.more) addPagination();
         reportFirstContent();
+    }
+
+    private void addTrackFilter(List<Navidrome.Item> tracks, AbsListView results, Rows adapter,
+                                TextView playButton, TextView shuffleButton) {
+        EditText query = input("Filtrar por canción, artista o álbum", InputType.TYPE_CLASS_TEXT, trackFilterQuery);
+        query.setFilters(new InputFilter[] {new InputFilter.LengthFilter(160)});
+        query.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        query.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_DONE) return false;
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(query.getWindowToken(), 0);
+            query.clearFocus();
+            return true;
+        });
+        LinearLayout search = line();
+        search.addView(query, new LinearLayout.LayoutParams(0, dp(48), 1));
+        ImageButton clear = iconButton(R.drawable.ic_close, "Borrar filtro", () -> query.setText(""));
+        search.addView(clear, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        rootBody.addView(search);
+        TextView empty = label("Ninguna canción coincide con el filtro.", 14, MUTED);
+        empty.setGravity(Gravity.CENTER);
+        empty.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        rootBody.addView(empty, new LinearLayout.LayoutParams(-1, 0, 1));
+        results.setEmptyView(empty);
+
+        class FilterInput implements TextWatcher, View.OnAttachStateChangeListener {
+            private Future<?> work;
+            private Runnable pending;
+            private int generation;
+
+            private void cancel() {
+                generation++;
+                if (pending != null) main.removeCallbacks(pending);
+                if (work != null) {
+                    work.cancel(true);
+                    if (work instanceof Runnable task) catalog.remove(task);
+                    work = null;
+                }
+            }
+
+            private void display(List<Navidrome.Item> matches) {
+                if (adapter.items != matches) {
+                    adapter.items = matches;
+                    adapter.notifyDataSetChanged();
+                    Scroll previous = matches == tracks ? positions.get(scrollKey()) : null;
+                    if (previous != null && previous.row < matches.size()) {
+                        results.setSelectionFromTop(previous.row, previous.top);
+                    } else {
+                        results.setSelection(0);
+                    }
+                }
+                results.setEnabled(true);
+                setPlaybackEnabled(!matches.isEmpty());
+            }
+
+            private void setPlaybackEnabled(boolean enabled) {
+                playButton.setEnabled(enabled);
+                shuffleButton.setEnabled(enabled);
+                playButton.setAlpha(enabled ? 1f : .45f);
+                shuffleButton.setAlpha(enabled ? 1f : .45f);
+            }
+
+            private void update(String text) {
+                cancel();
+                clear.setVisibility(text.isEmpty() ? View.INVISIBLE : View.VISIBLE);
+                if (text.isEmpty()) {
+                    display(tracks);
+                    return;
+                }
+                results.setEnabled(false);
+                setPlaybackEnabled(false);
+                int revision = generation;
+                pending = () -> work = catalog.submit(() -> {
+                    List<Navidrome.Item> tracksFound = TrackFilter.apply(tracks, text);
+                    if (tracksFound == null) return;
+                    main.post(() -> {
+                        if (revision == generation && rows == adapter) {
+                            work = null;
+                            display(tracksFound);
+                        }
+                    });
+                });
+                main.postDelayed(pending, 150);
+            }
+
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void afterTextChanged(Editable text) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                if (rows != adapter) return;
+                if (trackFilterQuery.isEmpty()) rememberScroll();
+                trackFilterQuery = text.toString().trim();
+                update(trackFilterQuery);
+            }
+            @Override public void onViewAttachedToWindow(View view) { update(trackFilterQuery); }
+            @Override public void onViewDetachedFromWindow(View view) { cancel(); }
+        }
+        FilterInput filter = new FilterInput();
+        query.addTextChangedListener(filter);
+        query.addOnAttachStateChangeListener(filter);
+        if (query.isAttachedToWindow()) filter.onViewAttachedToWindow(query);
     }
 
     private void reportFirstContent() {
@@ -2331,7 +2441,7 @@ public final class MainActivity extends Activity {
     }
 
     private final class Rows extends BaseAdapter implements SectionIndexer {
-        final List<Navidrome.Item> items;
+        List<Navidrome.Item> items;
         private final boolean tiles;
         private final ArtistIndex index;
 
