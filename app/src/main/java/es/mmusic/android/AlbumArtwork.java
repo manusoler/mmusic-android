@@ -94,7 +94,7 @@ final class AlbumArtwork {
             view.show(cached);
             return;
         }
-        if (!networkAllowed) return;
+        if (!networkAllowed || !view.download) return;
         Long failedAt = failures.get(key);
         if (failedAt != null && SystemClock.elapsedRealtime() - failedAt < RETRY_DELAY_MS) return;
         Request existing = requests.get(key);
@@ -169,6 +169,7 @@ final class AlbumArtwork {
         private Navidrome account;
         private Key key;
         private boolean displayed;
+        private boolean download;
 
         CoverView(Context context, int placeholderTint) {
             super(context);
@@ -179,12 +180,17 @@ final class AlbumArtwork {
         }
 
         void bind(Navidrome account, String id, int pixels) {
+            bind(account, id, pixels, true);
+        }
+
+        void bind(Navidrome account, String id, int pixels, boolean download) {
             int size = pixels <= 128 ? 128 : pixels <= 256 ? 256 : 384;
-            if (account == this.account
+            if (account == this.account && this.download == download
                     && (key == null ? id.isEmpty() : key.size == size && key.id.equals(id))) return;
             Key next = id.isEmpty() ? null : new Key(account.identity, id, size);
             cancel();
             this.account = account;
+            this.download = download;
             key = next;
             placeholder();
             refresh();
@@ -206,7 +212,7 @@ final class AlbumArtwork {
             if (visible && isAttachedToWindow() && key != null && !displayed) {
                 Bitmap cached = images.get(key);
                 if (cached != null) show(cached);
-                else if (networkAllowed) postDelayed(load, SCROLL_DELAY_MS);
+                else if (networkAllowed && download) postDelayed(load, SCROLL_DELAY_MS);
             }
         }
 

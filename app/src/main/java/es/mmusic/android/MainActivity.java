@@ -110,7 +110,11 @@ public final class MainActivity extends Activity {
         }
     }
     private record Page(Navidrome.Item parent, List<Navidrome.Item> items,
-                        boolean more, long loadedAt) {}
+                        boolean more, long loadedAt, boolean saved) {
+        Page(Navidrome.Item parent, List<Navidrome.Item> items, boolean more, long loadedAt) {
+            this(parent, items, more, loadedAt, false);
+        }
+    }
     private record Scroll(int row, int top) {}
     private record ScrollKey(Destination destination, boolean grid) {}
 
@@ -130,6 +134,8 @@ public final class MainActivity extends Activity {
             2, 2, 15, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
     private CatalogMemory memory;
     private AlbumArtwork artwork;
+    private AlbumPreviewStore albumPreview;
+    private TextView previewNotice;
     private CatalogCache pages;
     private LruCache<ScrollKey, Scroll> positions;
     private final ArrayDeque<Destination> history = new ArrayDeque<>();
@@ -205,6 +211,7 @@ public final class MainActivity extends Activity {
         pages = memory.pages;
         positions = memory.positions;
         artwork = new AlbumArtwork(main, memory.covers);
+        albumPreview = new AlbumPreviewStore(getNoBackupFilesDir().toPath());
         store = memory.connection;
         dataUsage = new DataUsage(this);
         network = getSystemService(ConnectivityManager.class);
@@ -512,8 +519,11 @@ public final class MainActivity extends Activity {
         loadCancellation = new RequestCancellation(disconnects);
         Navidrome account = api.cancellable(loadCancellation);
         int offset = append ? ((CatalogItems) page.items).nextOffset() : 0;
+        Navidrome.AlbumOrder previewOrder = !append && target.section == Section.ALBUMS
+                ? Navidrome.AlbumOrder.read(target.id) : null;
         loadTask = catalog.submit(() -> {
             try {
+                if (previewOrder != null) displayAlbumPreview(account.identity, previewOrder, generation);
                 Page result = fetch(account, target, offset);
                 main.post(() -> {
                     if (loadGeneration != generation || isDestroyed()) return;
@@ -526,9 +536,17 @@ public final class MainActivity extends Activity {
                         rows.notifyDataSetChanged();
                         updateMore();
                     } else {
+                        if (page != null && page.saved) rememberScroll();
                         showPage(loaded);
                     }
                 });
+                if (previewOrder != null && !Thread.currentThread().isInterrupted()) {
+                    try {
+                        albumPreview.save(account.identity, previewOrder, System.currentTimeMillis(), result.items);
+                    } catch (IOException ignored) {
+                        // The current catalogue is already available in memory.
+                    }
+                }
             } catch (Exception e) {
                 if (Thread.currentThread().isInterrupted()) return;
                 String message = connectionError(e);
@@ -540,6 +558,9 @@ public final class MainActivity extends Activity {
                         pageLoadFailed = true;
                         updateMore();
                         toast(message);
+                    } else if (page != null && page.saved) {
+                        updatePreviewNotice();
+                        toast(message);
                     } else {
                         prepareResults();
                         message(message, false, () -> {
@@ -550,6 +571,27 @@ public final class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    private void displayAlbumPreview(String account, Navidrome.AlbumOrder order, int generation) {
+        try {
+            List<Navidrome.Item> items = albumPreview.load(account, order, System.currentTimeMillis());
+            if (!items.isEmpty()) {
+                main.post(() -> {
+                    if (loadGeneration == generation && !isDestroyed() && page == null) {
+                        showPage(new Page(null, items, false, 0, true));
+                    }
+                });
+            }
+        } catch (IOException ignored) {
+            // A damaged or inaccessible preview falls back to the server.
+        }
+    }
+
+    private void updatePreviewNotice() {
+        boolean loading = loadTask != null;
+        previewNotice.setText(loading ? "Catálogo guardado · Actualizando…" : "Catálogo guardado · Reintentar");
+        previewNotice.setEnabled(!loading);
     }
 
     private Page applyCatalogPage(Destination target, Page result, boolean append) {
@@ -608,6 +650,17 @@ public final class MainActivity extends Activity {
     private void showPage(Page data) {
         page = data;
         prepareResults();
+        if (data.saved) {
+            previewNotice = button("Catálogo guardado", false, () -> {
+                if (loadTask != null) return;
+                load(false);
+                updatePreviewNotice();
+            });
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(44));
+            placement.topMargin = dp(6);
+            rootBody.addView(previewNotice, placement);
+            updatePreviewNotice();
+        }
         if (destination.section == Section.RANK) {
             TextView description = label("Tus 50 canciones con más reproducciones", 14, MUTED);
             rootBody.addView(description);
@@ -1710,7 +1763,7 @@ public final class MainActivity extends Activity {
             album = item;
             title.setText(item.name);
             artist.setText(item.artist);
-            cover.bind(api, item.cover, Math.max(dp(132), getWidth()));
+            cover.bind(api, item.cover, Math.max(dp(132), getWidth()), !page.saved);
         }
 
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
@@ -1721,7 +1774,9 @@ public final class MainActivity extends Activity {
 
         @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
             super.onSizeChanged(width, height, oldWidth, oldHeight);
-            if (album != null && width > 0 && width != oldWidth) cover.bind(api, album.cover, width);
+            if (album != null && width > 0 && width != oldWidth && page != null) {
+                cover.bind(api, album.cover, width, !page.saved);
+            }
         }
     }
 
@@ -1765,7 +1820,7 @@ public final class MainActivity extends Activity {
             boolean song = data.kind == Navidrome.Kind.SONG;
             boolean playlist = data.kind == Navidrome.Kind.PLAYLIST;
             boolean hasCover = data.kind == Navidrome.Kind.ALBUM || playlist && !data.cover.isEmpty();
-            cover.bind(api, hasCover ? data.cover : "", dp(48));
+            cover.bind(api, hasCover ? data.cover : "", dp(48), !page.saved);
             cover.setVisibility(hasCover ? View.VISIBLE : View.GONE);
             tag.setVisibility(hasCover ? View.GONE : View.VISIBLE);
             if (song) {

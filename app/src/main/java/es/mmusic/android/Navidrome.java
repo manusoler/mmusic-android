@@ -90,6 +90,17 @@ final class Navidrome {
             plays = number(a, "playCount");
             starred = !value(a, "starred").isEmpty();
         }
+
+        Item(String id, String name, String artist, String cover) {
+            kind = Kind.ALBUM;
+            this.id = id;
+            this.name = name;
+            this.artist = artist;
+            this.cover = cover;
+            album = owner = "";
+            count = year = seconds = disc = track = 0;
+            plays = 0;
+        }
     }
 
     static final class ApiException extends IOException {
