@@ -16,6 +16,7 @@ final class ArtworkDiskCache {
     static final int MAX_ENTRIES = 192;
     private static final long MAX_AGE_MS = TimeUnit.DAYS.toMillis(14);
     private static final String EXTENSION = ".cover";
+    private static final Object WRITES = new Object();
     private final Path directory;
 
     private record Entry(Path path, long bytes, long storedAt) {}
@@ -36,7 +37,7 @@ final class ArtworkDiskCache {
         }
     }
 
-    synchronized void save(String account, String id, int size, byte[] data, long now) throws IOException {
+    void save(String account, String id, int size, byte[] data, long now) throws IOException {
         if (data.length == 0 || data.length > ArtworkDownload.MAX_BYTES) return;
         Path destination = file(account, id, size);
         Files.createDirectories(directory);
@@ -44,8 +45,10 @@ final class ArtworkDiskCache {
         try {
             Files.write(pending, data);
             Files.setLastModifiedTime(pending, FileTime.fromMillis(now));
-            makeRoom(destination, data.length, now);
-            Files.move(pending, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            synchronized (WRITES) {
+                makeRoom(destination, data.length, now);
+                Files.move(pending, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            }
         } finally {
             Files.deleteIfExists(pending);
         }

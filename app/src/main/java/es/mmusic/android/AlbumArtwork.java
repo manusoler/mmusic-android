@@ -197,7 +197,7 @@ final class AlbumArtwork {
         }
     }
 
-    private static Bitmap decode(byte[] data, int size) {
+    static Bitmap decode(byte[] data, int size) {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(data, 0, data.length, options);

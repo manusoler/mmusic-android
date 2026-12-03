@@ -78,6 +78,7 @@ public final class PlaybackService extends MediaSessionService implements Player
     private long songDuration;
     private ConnectionStore store;
     private DataUsage dataUsage;
+    private PlaybackArtwork artwork;
     private long startedAt, accumulated, playingSince = -1;
     private boolean reported;
 
@@ -99,6 +100,7 @@ public final class PlaybackService extends MediaSessionService implements Player
         Path localFiles = getNoBackupFilesDir().toPath();
         queueStore = new QueueStore(localFiles);
         listeningHistory = new ListeningHistory(localFiles);
+        artwork = new PlaybackArtwork(new ArtworkDiskCache(getCacheDir().toPath().resolve("artwork")), store, dataUsage);
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                 .setUserAgent("MMusic/1.0")
                 .setConnectTimeoutMs(8_000)
@@ -134,6 +136,7 @@ public final class PlaybackService extends MediaSessionService implements Player
         PendingIntent open = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE);
         session = new MediaSession.Builder(this, player)
                 .setSessionActivity(open)
+                .setBitmapLoader(artwork)
                 .setCallback(new MediaSession.Callback() {
                     @Override public MediaSession.ConnectionResult onConnect(
                             MediaSession session, MediaSession.ControllerInfo controller) {
@@ -533,6 +536,7 @@ public final class PlaybackService extends MediaSessionService implements Player
         handler.removeCallbacksAndMessages(null);
         player.removeListener(this);
         session.release();
+        artwork.close();
         player.release();
         reports.shutdown();
         super.onDestroy();

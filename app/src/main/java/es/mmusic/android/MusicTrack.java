@@ -9,16 +9,20 @@ import androidx.media3.common.Timeline;
 
 final class MusicTrack {
     private static final String COVER_PARAMETER = "cover";
+    static final String ARTWORK_SCHEME = "mmusic-artwork";
 
     private MusicTrack() {}
 
     static MediaItem item(String account, String id, String title, String artist, String album, String cover) {
         Uri.Builder track = new Uri.Builder().scheme("mmusic").authority(account).appendPath(id);
         if (!cover.isEmpty()) track.appendQueryParameter(COVER_PARAMETER, cover);
-        MediaMetadata metadata = new MediaMetadata.Builder()
-                .setTitle(title).setArtist(artist).setAlbumTitle(album).build();
+        MediaMetadata.Builder metadata = new MediaMetadata.Builder()
+                .setTitle(title).setArtist(artist).setAlbumTitle(album);
+        if (!cover.isEmpty()) {
+            metadata.setArtworkUri(new Uri.Builder().scheme(ARTWORK_SCHEME).authority(account).appendPath(cover).build());
+        }
         MediaItem.RequestMetadata request = new MediaItem.RequestMetadata.Builder().setMediaUri(track.build()).build();
-        return new MediaItem.Builder().setMediaId(id).setMediaMetadata(metadata)
+        return new MediaItem.Builder().setMediaId(id).setMediaMetadata(metadata.build())
                 .setRequestMetadata(request).build();
     }
 

@@ -3,6 +3,8 @@ package es.mmusic.android;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 public final class MMusicArtworkDiskSmoke {
@@ -37,13 +39,47 @@ public final class MMusicArtworkDiskSmoke {
             try (var files = Files.list(directory)) {
                 require(files.count() == ArtworkDiskCache.MAX_ENTRIES, "entry count budget");
             }
+            saveTogether(cache, reopened, large, now + 1_000);
+            try (var files = Files.newDirectoryStream(directory)) {
+                long sharedBytes = 0;
+                int count = 0;
+                for (Path file : files) {
+                    sharedBytes += Files.size(file);
+                    count++;
+                }
+                require(sharedBytes <= ArtworkDiskCache.MAX_BYTES && count <= ArtworkDiskCache.MAX_ENTRIES,
+                        "activity and playback share the same disk budget");
+            }
         } finally {
             try (var files = Files.newDirectoryStream(directory)) {
                 for (Path file : files) Files.delete(file);
             }
             Files.delete(directory);
         }
-        System.out.println("OK — disk artwork reuse, expiry, isolation and eviction budgets.");
+        System.out.println("OK — disk artwork reuse, expiry, isolation and concurrent cache budgets.");
+    }
+
+    private static void saveTogether(ArtworkDiskCache first, ArtworkDiskCache second, byte[] bytes, long now)
+            throws Exception {
+        var executor = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            var activity = executor.submit(() -> {
+                start.await();
+                for (int i = 0; i < 16; i++) first.save("account", "activity-" + i, 128, bytes, now);
+                return null;
+            });
+            var playback = executor.submit(() -> {
+                start.await();
+                for (int i = 0; i < 16; i++) second.save("account", "playback-" + i, 256, bytes, now);
+                return null;
+            });
+            start.countDown();
+            activity.get(10, TimeUnit.SECONDS);
+            playback.get(10, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     private static void require(boolean valid, String label) {
