@@ -1,0 +1,122 @@
+package es.mmusic.android;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.os.SystemClock;
+import android.text.TextUtils;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.AbsListView;
+import android.widget.TextView;
+
+import androidx.media3.common.MediaItem;
+import androidx.media3.session.MediaController;
+import androidx.media3.session.SessionToken;
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+
+import com.google.common.util.concurrent.ListenableFuture;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
+
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+@RunWith(AndroidJUnit4.class)
+public final class PlaybackSmokeTest {
+    @Test public void browsesAlbumAndPlaysFavoritesOnShuffle() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertTrue("Use the isolated smoke build", context.getPackageName().endsWith(".smoke"));
+
+        try (SmokeNavidrome server = new SmokeNavidrome()) {
+            Navidrome account = new Navidrome(server.url(), SmokeNavidrome.USER, SmokeNavidrome.PASSWORD);
+            account.ping();
+            new ConnectionStore(context).save(account, SmokeNavidrome.PASSWORD);
+
+            try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
+                await(app, "album in the catalog", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
+                app.onActivity(activity -> {
+                    AbsListView albums = (AbsListView) find(activity.getWindow().getDecorView(),
+                            view -> view instanceof AbsListView && view.isShown());
+                    assertNotNull(albums);
+                    assertTrue(albums.performItemClick(albums.getChildAt(0), 0, albums.getItemIdAtPosition(0)));
+                });
+                await(app, "track in the album", activity -> text(activity, SmokeNavidrome.FIRST) != null);
+                app.onActivity(activity -> click(text(activity, "Reproducir")));
+
+                AtomicReference<ListenableFuture<MediaController>> session = new AtomicReference<>();
+                app.onActivity(activity -> session.set(new MediaController.Builder(activity,
+                        new SessionToken(activity, new ComponentName(activity, PlaybackService.class))).buildAsync()));
+                try {
+                    MediaController player = session.get().get(15, TimeUnit.SECONDS);
+                    await(app, "first album track playback", activity -> playing(player, SmokeNavidrome.FIRST_ID)
+                            && !player.getShuffleModeEnabled() && player.getMediaItemCount() == 2);
+
+                    app.onActivity(activity -> click(find(activity.getWindow().getDecorView(), view ->
+                            view.isShown() && view.isClickable()
+                                    && TextUtils.equals(view.getContentDescription(), "Favoritas"))));
+                    await(app, "favorites in the catalog", activity -> text(activity, SmokeNavidrome.FAVORITE) != null);
+                    app.onActivity(activity -> click(text(activity, "Aleatorio")));
+                    await(app, "shuffled favorites playback", activity ->
+                            player.getShuffleModeEnabled() && player.getMediaItemCount() == 2
+                                    && (playing(player, SmokeNavidrome.FAVORITE_ID)
+                                    || playing(player, SmokeNavidrome.SECOND_ID))
+                                    && (player.getMediaItemAt(0).mediaId.equals(SmokeNavidrome.FAVORITE_ID)
+                                    || player.getMediaItemAt(1).mediaId.equals(SmokeNavidrome.FAVORITE_ID)));
+                    app.onActivity(activity -> {
+                        player.pause();
+                        player.clearMediaItems();
+                    });
+                } finally {
+                    app.onActivity(activity -> MediaController.releaseFuture(session.get()));
+                }
+            }
+        }
+    }
+
+    private static boolean playing(MediaController player, String id) {
+        MediaItem current = player.getCurrentMediaItem();
+        return current != null && id.equals(current.mediaId) && player.isPlaying()
+                && player.getCurrentPosition() >= 500;
+    }
+
+    private static void await(ActivityScenario<MainActivity> app, String label, Predicate<MainActivity> check) {
+        long deadline = SystemClock.elapsedRealtime() + 15_000;
+        AtomicBoolean ready = new AtomicBoolean();
+        do {
+            app.onActivity(activity -> ready.set(check.test(activity)));
+            if (ready.get()) return;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        fail("Timed out waiting for " + label);
+    }
+
+    private static void click(View view) {
+        assertNotNull(view);
+        assertTrue(view.isEnabled() && view.performClick());
+    }
+
+    private static View text(MainActivity activity, String value) {
+        return find(activity.getWindow().getDecorView(), view -> view.isShown()
+                && view instanceof TextView text && TextUtils.equals(text.getText(), value));
+    }
+
+    private static View find(View view, Predicate<View> match) {
+        if (match.test(view)) return view;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = find(group.getChildAt(i), match);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+}

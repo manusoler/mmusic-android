@@ -40,6 +40,8 @@ Ejecuta `./tests/check-core.sh` con un JDK 17 o posterior. Las pruebas usan resp
 
 Con MMusic instalado en un dispositivo conectado por USB, ejecuta `./tests/check-android.sh 3`. La prueba detiene MMusic entre muestras y corta cualquier reproducción activa. Informa del tiempo de arranque de Android, del momento en que el catálogo o el formulario de conexión ya está visible y de la memoria del proceso tras el último arranque. Las portadas pueden terminar de cargar después. Para comparar cambios, usa el mismo dispositivo, la misma cuenta y la misma red.
 
+Con un dispositivo o emulador Android conectado y desbloqueado, ejecuta `./gradlew :app:connectedSmokeAndroidTest` para probar la conexión, el catálogo, la reproducción de un álbum y el modo aleatorio en Favoritas. Se instala una variante con identificador `es.mmusic.android.smoke` y se usa un servidor local de prueba con audio sintético. La variante tiene sus propios datos y credenciales, independientes de tu instalación habitual.
+
 ## Rendimiento
 
 Tras cargar álbumes, MMusic guarda hasta 60 títulos por cada orden consultado durante siete días. Si vuelves a un orden que ya usaste, puede mostrar los datos y las portadas guardadas mientras consulta Navidrome. Cuando la página sigue igual, la app evita volver a escribirla en disco durante las primeras 24 horas. Las descargas de portadas nuevas esperan a la respuesta del servidor. Abrir un álbum y reproducir música requiere conexión al servidor.
