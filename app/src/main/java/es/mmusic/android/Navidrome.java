@@ -101,6 +101,18 @@ final class Navidrome {
             count = year = seconds = disc = track = 0;
             plays = 0;
         }
+
+        Item(QueueStore.Track stored) {
+            kind = Kind.SONG;
+            id = stored.id();
+            name = stored.title();
+            artist = stored.artist();
+            album = stored.album();
+            cover = stored.cover();
+            owner = "";
+            count = year = seconds = disc = track = 0;
+            plays = 0;
+        }
     }
 
     static final class ApiException extends IOException {

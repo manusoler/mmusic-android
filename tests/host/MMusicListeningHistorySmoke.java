@@ -1,0 +1,52 @@
+package es.mmusic.android;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+public final class MMusicListeningHistorySmoke {
+    public static void main(String[] args) throws Exception {
+        Path directory = Files.createTempDirectory("mmusic-history");
+        String account = "a".repeat(64);
+        String other = "b".repeat(64);
+        ListeningHistory history = new ListeningHistory(directory);
+        try {
+            require(history.load(account).isEmpty(), "empty history");
+            for (int i = 0; i < 53; i++) history.record(account, track(i));
+            List<QueueStore.Track> recent = history.load(account);
+            require(recent.size() == 50 && recent.get(0).equals(track(52)) && recent.get(49).equals(track(3)),
+                    "bounded most recent history");
+            history.record(account, track(7));
+            recent = new ListeningHistory(directory).load(account);
+            require(recent.get(0).equals(track(7)) && recent.size() == 50
+                    && recent.stream().filter(track(7)::equals).count() == 1, "unique tracks after replay");
+            require(history.load(other).isEmpty(), "account isolation");
+            history.record(other, track(0));
+            require(history.load(other).equals(List.of(track(0))) && history.load(account).get(0).equals(track(7)),
+                    "multiple accounts stay isolated");
+            Path file = directory.resolve("listening-" + account + ".bin");
+            Files.writeString(file, "broken");
+            try {
+                history.load(account);
+                throw new AssertionError("corrupted history accepted");
+            } catch (IOException expected) {}
+            history.record(account, track(9));
+            require(history.load(account).equals(List.of(track(9))), "recovery after corruption");
+        } finally {
+            try (var files = Files.list(directory)) {
+                for (Path file : files.toList()) Files.delete(file);
+            }
+            Files.delete(directory);
+        }
+        System.out.println("OK — local history survives reopening, removes duplicates and isolates accounts.");
+    }
+
+    private static QueueStore.Track track(int index) {
+        return new QueueStore.Track("pista-" + index, "Canción " + index, "Björk", "Álbum", "portada");
+    }
+
+    private static void require(boolean valid, String label) {
+        if (!valid) throw new AssertionError(label);
+    }
+}

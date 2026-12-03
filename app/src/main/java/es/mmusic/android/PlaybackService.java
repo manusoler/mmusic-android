@@ -35,6 +35,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.SettableFuture;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -58,12 +59,14 @@ public final class PlaybackService extends MediaSessionService implements Player
     private final Runnable persistPlaylist = this::persistPlaylist;
     private final SettableFuture<Void> queueRestored = SettableFuture.create();
     private QueueStore queueStore;
+    private ListeningHistory listeningHistory;
     private String queueRevision;
     private boolean restoring, restoreAllowed = true, destroyed, playlistDirty;
     private QueueStore.Cursor lastCursor;
     private ExoPlayer player;
     private MediaSession session;
-    private String songId, songAccount;
+    private QueueStore.Track song;
+    private String songAccount;
     private long songDuration;
     private ConnectionStore store;
     private DataUsage dataUsage;
@@ -74,7 +77,9 @@ public final class PlaybackService extends MediaSessionService implements Player
         super.onCreate();
         store = new ConnectionStore(this);
         dataUsage = new DataUsage(this);
-        queueStore = new QueueStore(getNoBackupFilesDir().toPath());
+        Path localFiles = getNoBackupFilesDir().toPath();
+        queueStore = new QueueStore(localFiles);
+        listeningHistory = new ListeningHistory(localFiles);
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                 .setUserAgent("MMusic/1.0")
                 .setConnectTimeoutMs(8_000)
@@ -203,7 +208,7 @@ public final class PlaybackService extends MediaSessionService implements Player
     @Override public void onMediaItemTransition(MediaItem item, int reason) {
         saveElapsed();
         submitIfEligible();
-        songId = item == null ? null : item.mediaId;
+        song = item == null ? null : MusicTrack.describe(item);
         Uri uri = item == null ? null : item.requestMetadata.mediaUri;
         songAccount = uri == null ? null : uri.getAuthority();
         songDuration = player.getDuration();
@@ -240,7 +245,7 @@ public final class PlaybackService extends MediaSessionService implements Player
     }
 
     @Override public void onEvents(Player current, Player.Events events) {
-        if (songId != null && events.contains(Player.EVENT_TIMELINE_CHANGED)) {
+        if (song != null && events.contains(Player.EVENT_TIMELINE_CHANGED)) {
             long duration = current.getDuration();
             if (duration > 0) {
                 songDuration = duration;
@@ -381,32 +386,41 @@ public final class PlaybackService extends MediaSessionService implements Player
 
     private void checkReport() {
         saveElapsed();
+        boolean wasReported = reported;
         submitIfEligible();
+        if (!wasReported && reported) checkpoint();
         scheduleReport();
     }
 
     private long threshold() {
-        return songDuration > 0 ? Math.min(120_000, Math.max(500, songDuration / 2)) : 120_000;
+        return songDuration > 0 ? Math.min(120_000, songDuration / 2 + songDuration % 2) : 120_000;
     }
 
     private void scheduleReport() {
         handler.removeCallbacks(reportThreshold);
-        if (songId != null && !reported && playingSince >= 0) {
+        if (song != null && !reported && playingSince >= 0) {
             long elapsed = accumulated + (SystemClock.elapsedRealtime() - playingSince);
             handler.postDelayed(reportThreshold, Math.max(1, threshold() - elapsed));
         }
     }
 
     private void submitIfEligible() {
-        if (songId == null || reported || accumulated < threshold()) return;
+        if (song == null || songAccount == null || reported || accumulated < threshold()) return;
         reported = true;
-        String id = songId;
+        QueueStore.Track track = song;
         String identity = songAccount;
         long time = startedAt;
+        SNAPSHOTS.execute(() -> {
+            try {
+                listeningHistory.record(identity, track);
+            } catch (IOException ignored) {
+                // A history write failure does not interrupt playback.
+            }
+        });
         reports.execute(() -> {
             try {
                 Navidrome api = accountFor(identity);
-                if (api != null) api.scrobble(id, time);
+                if (api != null) api.scrobble(track.id(), time);
             } catch (IOException ignored) {
                 // Playback stays independent of history reporting.
             }
@@ -425,6 +439,8 @@ public final class PlaybackService extends MediaSessionService implements Player
     @Override public void onDestroy() {
         destroyed = true;
         queueRestored.cancel(false);
+        saveElapsed();
+        submitIfEligible();
         persistPlaylist();
         checkpoint();
         handler.removeCallbacksAndMessages(null);

@@ -60,6 +60,7 @@ import androidx.media3.session.SessionToken;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -84,7 +85,7 @@ public final class MainActivity extends Activity {
     private static final int SEARCH_PAGE = 30;
 
     private enum Section {
-        ALBUMS("Álbumes"), ARTISTS("Artistas"), FAVORITES("Favoritas"), RANK("Más oídas"),
+        ALBUMS("Álbumes"), ARTISTS("Artistas"), FAVORITES("Favoritas"), RANK("Más oídas"), HISTORY("Recientes"),
         PLAYLISTS("Listas"), SEARCH("Buscar"), ALBUM("Álbum"), ARTIST("Artista"), PLAYLIST("Lista");
 
         final String label;
@@ -135,6 +136,7 @@ public final class MainActivity extends Activity {
     private CatalogMemory memory;
     private AlbumArtwork artwork;
     private AlbumPreviewStore albumPreview;
+    private ListeningHistory listeningHistory;
     private TextView previewNotice;
     private CatalogCache pages;
     private LruCache<ScrollKey, Scroll> positions;
@@ -213,7 +215,9 @@ public final class MainActivity extends Activity {
         pages = memory.pages;
         positions = memory.positions;
         artwork = new AlbumArtwork(main, memory.covers);
-        albumPreview = new AlbumPreviewStore(getNoBackupFilesDir().toPath());
+        Path localFiles = getNoBackupFilesDir().toPath();
+        albumPreview = new AlbumPreviewStore(localFiles);
+        listeningHistory = new ListeningHistory(localFiles);
         store = memory.connection;
         dataUsage = new DataUsage(this);
         network = getSystemService(ConnectivityManager.class);
@@ -564,7 +568,7 @@ public final class MainActivity extends Activity {
                     loadTask = null;
                     loadCancellation = null;
                     Page loaded = applyCatalogPage(target, result, append);
-                    pages.put(target, loaded);
+                    if (target.section != Section.HISTORY) pages.put(target, loaded);
                     if (append) {
                         page = loaded;
                         rows.notifyDataSetChanged();
@@ -652,6 +656,10 @@ public final class MainActivity extends Activity {
             case FAVORITES -> data = account.favorites();
             case PLAYLISTS -> data = account.playlists();
             case RANK -> data = account.mostPlayed();
+            case HISTORY -> {
+                data = new ArrayList<>();
+                for (QueueStore.Track track : listeningHistory.load(account.identity)) data.add(new Navidrome.Item(track));
+            }
             case SEARCH -> {
                 boolean filtered = target.filter.kind != null;
                 data = account.search(target.id, target.filter.kind, offset, filtered ? SEARCH_PAGE : 12);
@@ -701,12 +709,12 @@ public final class MainActivity extends Activity {
         }
         if (data.parent != null) addDetail(data.parent);
         List<Navidrome.Item> playable = switch (destination.section) {
-            case ALBUM, FAVORITES, RANK, SEARCH, PLAYLIST -> songs(data.items);
+            case ALBUM, FAVORITES, RANK, HISTORY, SEARCH, PLAYLIST -> songs(data.items);
             default -> Collections.emptyList();
         };
         if (!playable.isEmpty() && (destination.section == Section.ALBUM
                 || destination.section == Section.FAVORITES || destination.section == Section.RANK
-                || destination.section == Section.PLAYLIST)) {
+                || destination.section == Section.PLAYLIST || destination.section == Section.HISTORY)) {
             LinearLayout actions = line();
             actions.setPadding(0, dp(12), 0, dp(8));
             actions.addView(button("Reproducir", true, () -> play(playable, 0, false)),
@@ -726,6 +734,7 @@ public final class MainActivity extends Activity {
                 };
                 case FAVORITES -> "Pulsa el corazón de una canción para añadirla a tus favoritas.";
                 case RANK -> "El servidor todavía no registra reproducciones de canciones.";
+                case HISTORY -> "Cuando escuches una canción, aparecerá aquí.";
                 case PLAYLISTS -> "Tu cuenta todavía no tiene listas disponibles en Navidrome.";
                 case PLAYLIST -> "Esta lista no contiene canciones.";
                 default -> "Aquí todavía no hay música.";
@@ -1044,6 +1053,9 @@ public final class MainActivity extends Activity {
         } else {
             rootBody.addView(heading);
         }
+        if (destination.section == Section.RANK || destination.section == Section.HISTORY) {
+            addHistoryControls();
+        }
         if (destination.section == Section.ALBUMS) addLibraryControls();
 
         if (destination.section == Section.SEARCH) {
@@ -1056,6 +1068,21 @@ public final class MainActivity extends Activity {
         makePlayer();
         addNavigation();
         updatePlayer();
+    }
+
+    private void addHistoryControls() {
+        LinearLayout filters = line();
+        boolean recent = destination.section == Section.HISTORY;
+        filters.addView(button("Más oídas", !recent, () -> {
+            if (recent) select(Section.RANK);
+        }), new LinearLayout.LayoutParams(0, dp(44), 1));
+        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(44), 1);
+        placement.leftMargin = dp(6);
+        filters.addView(button("Recientes en este móvil", recent, () -> {
+            if (!recent) select(Section.HISTORY);
+            else refreshCurrentPage();
+        }), placement);
+        rootBody.addView(filters);
     }
 
     private void addLibraryControls() {
@@ -1119,7 +1146,8 @@ public final class MainActivity extends Activity {
         boolean active = destination.section == section
                 || section == Section.ALBUMS && destination.section == Section.ALBUM
                 || section == Section.ARTISTS && destination.section == Section.ARTIST
-                || section == Section.PLAYLISTS && destination.section == Section.PLAYLIST;
+                || section == Section.PLAYLISTS && destination.section == Section.PLAYLIST
+                || section == Section.RANK && destination.section == Section.HISTORY;
         LinearLayout tab = column();
         tab.setGravity(Gravity.CENTER);
         tab.setBackground(touch(Color.TRANSPARENT, 15));
@@ -1909,7 +1937,7 @@ public final class MainActivity extends Activity {
                 favorite.setTextColor(data.starred ? ACCENT : MUTED);
                 favorite.setContentDescription(data.starred ? "Quitar de favoritas" : "Añadir a favoritas");
                 favorite.setEnabled(!changingFavorites.contains(data.id));
-                favorite.setVisibility(View.VISIBLE);
+                favorite.setVisibility(destination.section == Section.HISTORY ? View.GONE : View.VISIBLE);
             } else {
                 boolean artist = data.kind == Navidrome.Kind.ARTIST;
                 tag.setText(artist ? "♬" : playlist ? "≡" : "◉");
