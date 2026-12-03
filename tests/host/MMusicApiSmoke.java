@@ -117,6 +117,10 @@ public final class MMusicApiSmoke {
                 && genres.get(0).name.equals("Rock & canción") && genres.get(0).count == 83, "genre names and counts");
         require(api.randomSongs("").get(0).name.equals("Todos"), "unfiltered random tracks");
         require(api.randomSongs(genres.get(0).id).get(0).name.equals("Rock & canción"), "filtered random tracks");
+        List<Navidrome.Item> similar = api.similarSongs("artista + número/1");
+        require(similar.size() == 40 && similar.get(0).id.equals("related-0")
+                && similar.get(39).id.equals("related-39"), "related tracks preserve order, ignore duplicates and cap results");
+        require(api.similarSongs("none").isEmpty(), "empty related tracks");
         Navidrome.Item playlist = api.playlists().get(0);
         require(playlist.kind == Navidrome.Kind.PLAYLIST && playlist.count == 3 && playlist.owner.equals("ana"),
                 "playlist metadata");
@@ -209,6 +213,14 @@ public final class MMusicApiSmoke {
                 require(genre == null || genre.equals("Rock & canción"), "encoded genre");
                 yield "<randomSongs><song id='demo' title='" + (genre == null ? "Todos" : "Rock &amp; canción")
                         + "'/></randomSongs>";
+            }
+            case "getSimilarSongs2" -> {
+                require(params.get("count").equals("40"), "related track request is bounded");
+                if (params.get("id").equals("none")) yield "<similarSongs2/>";
+                require(params.get("id").equals("artista + número/1"), "related tracks use encoded artist ID");
+                StringBuilder related = new StringBuilder("<similarSongs2><song id='related-0'/><album id='ignored'/>");
+                for (int i = 0; i < 41; i++) related.append("<song id='related-").append(i).append("'/>");
+                yield related.append("</similarSongs2>").toString();
             }
             case "getPlaylists" -> "<playlists><playlist id='p+1' name='Temas' owner='ana' songCount='3'/>"
                     + "<playlist id='smart' name='Automática' owner='Mix + User' readonly='true'/>"

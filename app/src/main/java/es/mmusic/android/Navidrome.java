@@ -15,6 +15,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
 import java.util.PriorityQueue;
 import javax.xml.parsers.ParserConfigurationException;
@@ -256,6 +257,15 @@ final class Navidrome {
                 ? request("getRandomSongs", "randomSongs", "size", Integer.toString(DISCOVERY_SIZE))
                 : request("getRandomSongs", "randomSongs", "size", Integer.toString(DISCOVERY_SIZE), "genre", genre);
         return result.items;
+    }
+
+    List<Item> similarSongs(String artistId) throws IOException {
+        List<Item> results = request("getSimilarSongs2", "similarSongs2", "id", artistId,
+                "count", Integer.toString(DISCOVERY_SIZE)).items;
+        HashSet<String> seen = new HashSet<>();
+        results.removeIf(item -> item.kind != Kind.SONG || !seen.add(item.id));
+        if (results.size() > DISCOVERY_SIZE) results.subList(DISCOVERY_SIZE, results.size()).clear();
+        return results;
     }
 
     List<Item> favorites() throws IOException {

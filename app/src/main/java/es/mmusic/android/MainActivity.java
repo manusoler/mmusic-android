@@ -107,7 +107,8 @@ public final class MainActivity extends Activity {
     private enum Section {
         ALBUMS("Álbumes"), ARTISTS("Artistas"), FAVORITES("Favoritas"), RANK("Más oídas"), HISTORY("Recientes"),
         PLAYLISTS("Listas"), SEARCH("Buscar"), ALBUM("Álbum"), ARTIST("Artista"), PLAYLIST("Lista"),
-        DISCOVERY("Al azar"), GENRES("Géneros"), PLAYLIST_PICKER("Añadir a una lista");
+        DISCOVERY("Al azar"), SIMILAR("Canciones relacionadas"), GENRES("Géneros"),
+        PLAYLIST_PICKER("Añadir a una lista");
 
         final String label;
         Section(String label) { this.label = label; }
@@ -154,6 +155,7 @@ public final class MainActivity extends Activity {
         }
     }
     private record Scroll(int row, int top) {}
+    private record TrackAction(String label, Runnable invoke) {}
     private record ScrollKey(Destination destination, boolean grid, FavoriteTab favoriteTab) {}
     private record FavoriteKey(Navidrome.Kind kind, String id) {}
     private enum LoadMode { FIRST_PAGE, NEXT_PAGE }
@@ -599,7 +601,7 @@ public final class MainActivity extends Activity {
         history.push(destination);
         Destination target = new Destination(section, id, label);
         if (section == Section.PLAYLIST) pages.remove(target);
-        navigate(target, true);
+        navigate(target, section != Section.SIMILAR);
     }
 
     private void openDiscovery() {
@@ -831,6 +833,7 @@ public final class MainActivity extends Activity {
             }
             case FAVORITES -> data = account.favorites();
             case DISCOVERY -> data = account.randomSongs(target.id);
+            case SIMILAR -> data = account.similarSongs(target.id);
             case GENRES -> data = account.genres();
             case PLAYLISTS -> data = account.playlists();
             case PLAYLIST_PICKER -> data = account.editablePlaylists();
@@ -888,6 +891,9 @@ public final class MainActivity extends Activity {
             rootBody.addView(rankStatus);
         }
         if (refreshableTrackList(destination.section)) updateTrackListRefresh();
+        if (destination.section == Section.SIMILAR && !destination.label.isEmpty()) {
+            rootBody.addView(label(destination.label, 16, MUTED));
+        }
         if (data.parent != null) addDetail(data.parent);
         boolean favorites = destination.section == Section.FAVORITES;
         List<Navidrome.Item> listed = data.items;
@@ -897,7 +903,7 @@ public final class MainActivity extends Activity {
         }
         List<Navidrome.Item> playable = switch (destination.section) {
             case FAVORITES -> favoriteTab == FavoriteTab.SONGS ? listed : Collections.emptyList();
-            case ALBUM, RANK, HISTORY, SEARCH, PLAYLIST, DISCOVERY -> songs(data.items);
+            case ALBUM, RANK, HISTORY, SEARCH, PLAYLIST, DISCOVERY, SIMILAR -> songs(data.items);
             default -> Collections.emptyList();
         };
         boolean filterable = !playable.isEmpty() && (destination.section == Section.PLAYLIST
@@ -908,7 +914,8 @@ public final class MainActivity extends Activity {
         TextView shuffleButton = null;
         if (!playable.isEmpty() && (destination.section == Section.ALBUM
                 || destination.section == Section.FAVORITES || destination.section == Section.RANK
-                || destination.section == Section.PLAYLIST || destination.section == Section.HISTORY)) {
+                || destination.section == Section.PLAYLIST || destination.section == Section.HISTORY
+                || destination.section == Section.SIMILAR)) {
             LinearLayout actions = line();
             actions.setPadding(0, dp(12), 0, dp(8));
             playButton = button("Reproducir", true, () -> play(filterable ? rows.items : playable, 0, false));
@@ -939,6 +946,7 @@ public final class MainActivity extends Activity {
                 case HISTORY -> "Cuando escuches una canción, aparecerá aquí.";
                 case DISCOVERY -> destination.id.isEmpty() ? "No hay canciones disponibles."
                         : "No hay canciones disponibles de este género.";
+                case SIMILAR -> "Navidrome no encontró canciones relacionadas con este artista.";
                 case GENRES -> "Navidrome todavía no tiene géneros para esta biblioteca.";
                 case PLAYLISTS -> "Tu cuenta todavía no tiene listas disponibles en Navidrome.";
                 case PLAYLIST_PICKER -> "Tu cuenta todavía no tiene listas editables en Navidrome.";
@@ -1232,6 +1240,11 @@ public final class MainActivity extends Activity {
             metadata.addView(detailFavorite, new LinearLayout.LayoutParams(dp(48), dp(48)));
         }
         rootBody.addView(metadata);
+        if (item.kind == Navidrome.Kind.ARTIST) {
+            TextView suggestions = button(Section.SIMILAR.label, false, () -> openSimilarSongs(item.id, item.name));
+            suggestions.setMinHeight(dp(48));
+            rootBody.addView(suggestions, new LinearLayout.LayoutParams(-1, -2));
+        }
     }
 
     private static String songCount(int count) {
@@ -1318,15 +1331,18 @@ public final class MainActivity extends Activity {
     }
 
     private void showTrackOptions(Navidrome.Item item) {
-        String[] options = canOpenSongAlbum(item)
-                ? new String[] {"Reproducir a continuación", "Añadir al final", "Añadir a una lista", "Ver álbum"}
-                : new String[] {"Reproducir a continuación", "Añadir al final", "Añadir a una lista"};
+        ArrayList<TrackAction> actions = new ArrayList<>();
+        actions.add(new TrackAction("Reproducir a continuación", () -> addToQueue(item, true)));
+        actions.add(new TrackAction("Añadir al final", () -> addToQueue(item, false)));
+        actions.add(new TrackAction("Añadir a una lista", () -> openPlaylistPicker(item)));
+        if (canOpenSongAlbum(item)) actions.add(new TrackAction("Ver álbum", () -> openSongAlbum(item)));
+        if (canOpenSimilarSongs(item)) {
+            actions.add(new TrackAction(Section.SIMILAR.label, () -> openSimilarSongs(item.artistId, item.artist)));
+        }
+        String[] labels = new String[actions.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = actions.get(i).label;
         new AlertDialog.Builder(this).setTitle(item.name)
-                .setItems(options, (dialog, option) -> {
-                    if (option == 3) openSongAlbum(item);
-                    else if (option == 2) openPlaylistPicker(item);
-                    else addToQueue(item, option == 0);
-                })
+                .setItems(labels, (dialog, option) -> actions.get(option).invoke.run())
                 .setNegativeButton("Cancelar", null)
                 .show();
     }
@@ -1337,6 +1353,16 @@ public final class MainActivity extends Activity {
 
     private void openSongAlbum(Navidrome.Item song) {
         openDetail(Section.ALBUM, song.albumId, song.album.isEmpty() ? Section.ALBUM.label : song.album);
+    }
+
+    private boolean canOpenSimilarSongs(Navidrome.Item song) {
+        return !song.artistId.isEmpty() && (destination.section != Section.SIMILAR
+                || !song.artistId.equals(destination.id));
+    }
+
+    private void openSimilarSongs(String artistId, String name) {
+        expanded = false;
+        openDetail(Section.SIMILAR, artistId, name);
     }
 
     private void openPlaylistPicker(Navidrome.Item song) {
@@ -1533,6 +1559,7 @@ public final class MainActivity extends Activity {
         LinearLayout header = line();
         if (detail || !history.isEmpty() && (destination.section == Section.SEARCH
                 || destination.section == Section.DISCOVERY || destination.section == Section.GENRES
+                || destination.section == Section.SIMILAR
                 || destination.section == Section.PLAYLIST_PICKER)) {
             header.addView(iconButton(R.drawable.ic_back, "Volver", this::onBackPressed), new LinearLayout.LayoutParams(dp(48), dp(48)));
         } else {
@@ -1561,20 +1588,29 @@ public final class MainActivity extends Activity {
 
         rootBody = column();
         root.addView(rootBody, new LinearLayout.LayoutParams(-1, 0, 1));
-        String title = destination.section == Section.PLAYLIST_PICKER ? destination.section.label
+        String title = destination.section == Section.PLAYLIST_PICKER || destination.section == Section.SIMILAR
+                ? destination.section.label
                 : detail && page != null && page.parent != null ? page.parent.name : destination.label;
         TextView heading = label(title, 32, TEXT);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         heading.setMaxLines(2);
         heading.setEllipsize(TextUtils.TruncateAt.END);
         heading.setPadding(0, dp(8), 0, dp(10));
-        if (destination.section == Section.ALBUMS || destination.section == Section.DISCOVERY) {
+        if (destination.section == Section.ALBUMS || destination.section == Section.DISCOVERY
+                || destination.section == Section.SIMILAR) {
             LinearLayout libraryHeading = line();
             libraryHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-            boolean discovery = destination.section == Section.DISCOVERY;
-            libraryHeading.addView(button(discovery ? "Otra selección" : "Al azar", false,
-                    discovery ? this::refreshCurrentPage : this::openDiscovery),
-                    new LinearLayout.LayoutParams(-2, dp(44)));
+            if (destination.section == Section.SIMILAR) {
+                libraryHeading.addView(iconButton(R.drawable.ic_refresh, "Actualizar canciones relacionadas",
+                        () -> {
+                            if (pendingLoad == null) refreshCurrentPage();
+                        }), new LinearLayout.LayoutParams(dp(48), dp(48)));
+            } else {
+                boolean discovery = destination.section == Section.DISCOVERY;
+                libraryHeading.addView(button(discovery ? "Otra selección" : "Al azar", false,
+                        discovery ? this::refreshCurrentPage : this::openDiscovery),
+                        new LinearLayout.LayoutParams(-2, dp(44)));
+            }
             rootBody.addView(libraryHeading);
         } else if (destination.section == Section.PLAYLISTS || refreshableTrackList(destination.section)) {
             LinearLayout listHeading = line();
@@ -1747,7 +1783,8 @@ public final class MainActivity extends Activity {
         boolean active = destination.section == section
                 || section == Section.ALBUMS && (destination.section == Section.ALBUM
                         || destination.section == Section.DISCOVERY || destination.section == Section.GENRES)
-                || section == Section.ARTISTS && destination.section == Section.ARTIST
+                || section == Section.ARTISTS && (destination.section == Section.ARTIST
+                        || destination.section == Section.SIMILAR)
                 || section == Section.PLAYLISTS && destination.section == Section.PLAYLIST
                 || section == Section.RANK && destination.section == Section.HISTORY;
         LinearLayout tab = column();
@@ -2375,6 +2412,12 @@ public final class MainActivity extends Activity {
             addTrackAction(content, "Ver artista", () -> {
                 dialog.dismiss();
                 openDetail(Section.ARTIST, song.artistId, song.artist.isEmpty() ? Section.ARTIST.label : song.artist);
+            });
+        }
+        if (canOpenSimilarSongs(song)) {
+            addTrackAction(content, Section.SIMILAR.label, () -> {
+                dialog.dismiss();
+                openSimilarSongs(song.artistId, song.artist);
             });
         }
     }
