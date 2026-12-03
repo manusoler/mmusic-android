@@ -31,10 +31,22 @@ final class QueueStore {
         cursorFile = directory.resolve("queue-position.bin");
     }
 
+    boolean hasSavedQueue(String account) {
+        try (DataInputStream input = input(queueFile)) {
+            int format = readHeader(input, account);
+            if (format == 0) return false;
+            readCursor(input, format >= 3);
+            int size = input.readInt();
+            return size > 0 && size <= MAX_TRACKS;
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
     Queue load(String account) throws IOException {
         try (DataInputStream input = input(queueFile)) {
-            int format = input.readInt();
-            if (format < 1 || format > QUEUE_FORMAT || !account.equals(input.readUTF())) return null;
+            int format = readHeader(input, account);
+            if (format == 0) return null;
             Cursor initial = readCursor(input, format >= 3);
             int size = input.readInt();
             if (size <= 0 || size > MAX_TRACKS) throw new IOException("Invalid queue size");
@@ -60,6 +72,11 @@ final class QueueStore {
         } catch (NoSuchFileException absent) {
             return null;
         }
+    }
+
+    private static int readHeader(DataInputStream input, String account) throws IOException {
+        int format = input.readInt();
+        return format >= 1 && format <= QUEUE_FORMAT && account.equals(input.readUTF()) ? format : 0;
     }
 
     private Cursor loadCursor() {

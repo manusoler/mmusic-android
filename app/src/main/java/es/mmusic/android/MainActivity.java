@@ -154,6 +154,7 @@ public final class MainActivity extends Activity {
     private AlbumArtwork artwork;
     private AlbumPreviewStore albumPreview;
     private ListeningHistory listeningHistory;
+    private QueueStore savedQueue;
     private TextView previewNotice, newPlaylistButton;
     private CatalogCache pages;
     private LruCache<ScrollKey, Scroll> positions;
@@ -250,6 +251,7 @@ public final class MainActivity extends Activity {
         Path localFiles = getNoBackupFilesDir().toPath();
         albumPreview = new AlbumPreviewStore(localFiles);
         listeningHistory = new ListeningHistory(localFiles);
+        savedQueue = new QueueStore(localFiles);
         store = memory.connection;
         dataUsage = new DataUsage(this);
         network = getSystemService(ConnectivityManager.class);
@@ -280,6 +282,7 @@ public final class MainActivity extends Activity {
                         artwork.clear();
                         select(Section.ALBUMS);
                     }
+                    restorePlayerIfNeeded();
                 }
             });
         });
@@ -372,7 +375,7 @@ public final class MainActivity extends Activity {
         reconnectAttempted = false;
         updateArtworkPolicy();
         artwork.setVisible(true);
-        if (api != null) connectPlayer();
+        restorePlayerIfNeeded();
         if (reloadOnStart) {
             reloadOnStart = false;
             showLoading();
@@ -449,6 +452,20 @@ public final class MainActivity extends Activity {
         } else {
             super.onBackPressed();
         }
+    }
+
+    private void restorePlayerIfNeeded() {
+        Navidrome account = api;
+        if (!started || account == null || controllerFuture != null) return;
+        if (PlaybackService.hasLiveQueue(account.identity)) {
+            connectPlayer();
+            return;
+        }
+        PlaybackService.checkSavedQueue(savedQueue, account.identity, saved -> main.post(() -> {
+            if (started && api == account && (saved || PlaybackService.hasLiveQueue(account.identity))) {
+                connectPlayer();
+            }
+        }));
     }
 
     private void connectPlayer() {
@@ -570,7 +587,6 @@ public final class MainActivity extends Activity {
             showLoading();
             load(false);
         }
-        connectPlayer();
     }
 
     private void rememberScroll() {
@@ -1738,6 +1754,7 @@ public final class MainActivity extends Activity {
                 changingFavorites.clear();
                 savingPlaylistSongs.clear();
                 select(Section.ALBUMS);
+                restorePlayerIfNeeded();
             });
         });
     }

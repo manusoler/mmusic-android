@@ -11,6 +11,7 @@ public final class MMusicQueueSmoke {
         Path directory = Files.createTempDirectory("mmusic-queue-smoke");
         QueueStore store = new QueueStore(directory);
         require(store.load("account") == null, "empty store");
+        require(!store.hasSavedQueue("account"), "no saved queue on first run");
 
         List<QueueStore.Track> tracks = List.of(
                 new QueueStore.Track("uno", "La canción", "Björk", "Álbum", "portada + única"),
@@ -24,6 +25,8 @@ public final class MMusicQueueSmoke {
         require(saved.cursor().equals(resumed), "seek, repeat and scrobble cursor state");
         require(Arrays.equals(saved.shuffleOrder(), new int[] {1, 0}), "shuffle order");
         require(store.load("other account") == null, "isolation by account");
+        require(store.hasSavedQueue("account") && !store.hasSavedQueue("other account"),
+                "startup only detects the active account's queue");
 
         QueueStore.Cursor replaced = new QueueStore.Cursor("v2", 0, 11_000, false, false, 0, 2, false, 2);
         store.save(new QueueStore.Queue("account", tracks, new int[] {0, 1}, replaced));
@@ -48,12 +51,19 @@ public final class MMusicQueueSmoke {
                 old.writeInt(0);
             }
             QueueStore.Queue legacy = store.load("account");
+            require(store.hasSavedQueue("account"), "startup detects legacy queue version " + version);
             require(legacy.cursor().position() == 321 && legacy.cursor().repeatMode() == 0
                     && legacy.tracks().get(0).cover().equals(version == 2 ? "cover" : ""),
                     "restores queues created before repeat mode was stored");
         }
+        try (DataOutputStream broken = new DataOutputStream(Files.newOutputStream(directory.resolve("queue.bin")))) {
+            broken.writeInt(3);
+            broken.writeUTF("account");
+        }
+        require(!store.hasSavedQueue("account"), "truncated queue header does not start player");
         store.clear();
         require(store.load("account") == null, "clear removes snapshot");
+        require(!store.hasSavedQueue("account"), "startup skips a cleared queue");
         try (var files = Files.list(directory)) {
             require(files.findAny().isEmpty(), "no temporary files");
         }

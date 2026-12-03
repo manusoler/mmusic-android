@@ -45,6 +45,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 @OptIn(markerClass = UnstableApi.class)
 public final class PlaybackService extends MediaSessionService implements Player.Listener {
@@ -54,6 +55,8 @@ public final class PlaybackService extends MediaSessionService implements Player
     private static final long CHECKPOINT_MS = 60_000;
     private static final ExecutorService SNAPSHOTS = new ThreadPoolExecutor(
             0, 1, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+    // Both the activity and the service run on the main thread of the same process.
+    private static PlaybackService activeService;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService reports = Executors.newSingleThreadExecutor();
@@ -77,6 +80,17 @@ public final class PlaybackService extends MediaSessionService implements Player
     private DataUsage dataUsage;
     private long startedAt, accumulated, playingSince = -1;
     private boolean reported;
+
+    static boolean hasLiveQueue(String account) {
+        MediaItem current = activeService == null ? null : activeService.player.getCurrentMediaItem();
+        Uri track = current == null ? null : current.requestMetadata.mediaUri;
+        return track != null && account.equals(track.getAuthority());
+    }
+
+    static void checkSavedQueue(QueueStore store, String account, Consumer<Boolean> complete) {
+        // Check after any pending write from the previous service instance.
+        SNAPSHOTS.execute(() -> complete.accept(store.hasSavedQueue(account)));
+    }
 
     @Override public void onCreate() {
         super.onCreate();
@@ -166,6 +180,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                         return Futures.immediateFuture(resolved);
                     }
                 }).build();
+        activeService = this;
         restoreQueue();
     }
 
@@ -509,6 +524,7 @@ public final class PlaybackService extends MediaSessionService implements Player
 
     @Override public void onDestroy() {
         destroyed = true;
+        if (activeService == this) activeService = null;
         queueRestored.cancel(false);
         saveElapsed();
         submitIfEligible();
