@@ -22,6 +22,7 @@ fi
     "$sources/AlbumPreviewStore.java" \
     "$sources/ArtworkDownload.java" \
     "$sources/CatalogItems.java" \
+    "$sources/ArtistIndex.java" \
     "$sources/ListeningHistory.java" \
     "$sources/QueueOrder.java" \
     "$sources/SleepTimer.java" \

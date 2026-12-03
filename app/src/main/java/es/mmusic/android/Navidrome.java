@@ -68,7 +68,7 @@ final class Navidrome {
 
     static final class Item {
         final Kind kind;
-        final String id, name, artist, album, cover, owner;
+        final String id, name, artist, album, cover, owner, artistId, albumId;
         final int count, year, seconds, disc, track;
         final long plays;
         boolean starred;
@@ -80,6 +80,8 @@ final class Navidrome {
             name = title == null || title.isEmpty() ? "Sin título" : title;
             artist = value(a, "artist");
             album = value(a, "album");
+            artistId = value(a, "artistId");
+            albumId = value(a, "albumId");
             cover = value(a, "coverArt");
             owner = kind == Kind.PLAYLIST ? value(a, "owner") : "";
             count = (int) number(a, kind == Kind.ARTIST ? "albumCount" : "songCount");
@@ -97,7 +99,7 @@ final class Navidrome {
             this.name = name;
             this.artist = artist;
             this.cover = cover;
-            album = owner = "";
+            album = owner = artistId = albumId = "";
             count = year = seconds = disc = track = 0;
             plays = 0;
         }
@@ -109,7 +111,7 @@ final class Navidrome {
             artist = stored.artist();
             album = stored.album();
             cover = stored.cover();
-            owner = "";
+            owner = artistId = albumId = "";
             count = year = seconds = disc = track = 0;
             plays = 0;
         }
@@ -122,9 +124,12 @@ final class Navidrome {
         ApiException(String message, Throwable cause) { super(message, cause); }
     }
 
+    record ArtistGroup(String name, int position) {}
+
     static final class Result {
         Item parent;
         final ArrayList<Item> items = new ArrayList<>();
+        final ArrayList<ArtistGroup> artistGroups = new ArrayList<>();
     }
 
     Navidrome(String server, String user, String password) {
@@ -174,8 +179,8 @@ final class Navidrome {
                 "size", "" + ALBUM_PAGE, "offset", "" + offset).items;
     }
 
-    List<Item> artists() throws IOException {
-        return request("getArtists", "artists").items;
+    Result artists() throws IOException {
+        return request("getArtists", "artists");
     }
 
     Result artist(String id) throws IOException {
@@ -344,7 +349,8 @@ final class Navidrome {
         final String section;
         final Deque<String> path = new ArrayDeque<>();
         String status = "", error = "";
-        boolean found;
+        String artistGroup;
+        boolean found, newArtistGroup;
 
         Response(String section) {
             this.section = section;
@@ -382,10 +388,19 @@ final class Navidrome {
                 found = true;
                 if (kind != null) result.parent = new Item(kind, a);
             }
+            if ("artists".equals(section) && depth == 2 && section.equals(path.peek()) && "index".equals(name)) {
+                artistGroup = value(a, "name");
+                newArtistGroup = true;
+            }
+            boolean groupedArtist = depth == 3 && artistGroup != null && "index".equals(path.peek());
             if (kind != null && !value(a, "id").isEmpty()
-                    && ((depth == 2 && section.equals(path.peek()))
-                    || (depth == 3 && section.equals("artists") && found && "index".equals(path.peek())))) {
+                    && (depth == 2 && section.equals(path.peek()) || groupedArtist)) {
                 if (!section.equals("artists") || kind == Kind.ARTIST) {
+                    if (groupedArtist && newArtistGroup) {
+                        result.artistGroups.add(new ArtistGroup(artistGroup.isEmpty() ? "#" : artistGroup,
+                                result.items.size()));
+                        newArtistGroup = false;
+                    }
                     result.items.add(new Item(kind, a));
                 }
             }
@@ -393,6 +408,7 @@ final class Navidrome {
         }
 
         @Override public void endElement(String uri, String name, String qName) {
+            if (artistGroup != null && path.size() == 3 && "index".equals(name)) artistGroup = null;
             path.pop();
         }
     }

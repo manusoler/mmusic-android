@@ -43,6 +43,7 @@ import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.SectionIndexer;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -112,9 +113,9 @@ public final class MainActivity extends Activity {
         }
     }
     private record Page(Navidrome.Item parent, List<Navidrome.Item> items,
-                        boolean more, long loadedAt, boolean saved) {
+                        boolean more, long loadedAt, boolean saved, ArtistIndex artistIndex) {
         Page(Navidrome.Item parent, List<Navidrome.Item> items, boolean more, long loadedAt) {
-            this(parent, items, more, loadedAt, false);
+            this(parent, items, more, loadedAt, false, ArtistIndex.EMPTY);
         }
     }
     private record Scroll(int row, int top) {}
@@ -493,14 +494,18 @@ public final class MainActivity extends Activity {
     }
 
     private void open(Navidrome.Item item) {
-        history.push(destination);
         Section section = switch (item.kind) {
             case ARTIST -> Section.ARTIST;
             case PLAYLIST -> Section.PLAYLIST;
             case ALBUM -> Section.ALBUM;
             case SONG -> throw new IllegalArgumentException("La canción se abre en el reproductor.");
         };
-        Destination target = new Destination(section, item.id, item.name);
+        openDetail(section, item.id, item.name);
+    }
+
+    private void openDetail(Section section, String id, String label) {
+        history.push(destination);
+        Destination target = new Destination(section, id, label);
         if (section == Section.PLAYLIST) pages.remove(target);
         navigate(target, true);
     }
@@ -632,7 +637,7 @@ public final class MainActivity extends Activity {
             if (!items.isEmpty()) {
                 main.post(() -> {
                     if (loadGeneration == generation && !isDestroyed() && page == null) {
-                        showPage(new Page(null, items, false, 0, true));
+                        showPage(new Page(null, items, false, 0, true, ArtistIndex.EMPTY));
                     }
                 });
             }
@@ -662,12 +667,17 @@ public final class MainActivity extends Activity {
         Navidrome.Result detail = null;
         List<Navidrome.Item> data;
         boolean more = false;
+        ArtistIndex index = ArtistIndex.EMPTY;
         switch (target.section) {
             case ALBUMS -> {
                 data = account.albums(Navidrome.AlbumOrder.read(target.id), offset);
                 more = data.size() == Navidrome.ALBUM_PAGE;
             }
-            case ARTISTS -> data = account.artists();
+            case ARTISTS -> {
+                Navidrome.Result artists = account.artists();
+                data = artists.items;
+                index = new ArtistIndex(artists.artistGroups);
+            }
             case FAVORITES -> data = account.favorites();
             case PLAYLISTS -> data = account.playlists();
             case RANK -> data = account.mostPlayed();
@@ -685,7 +695,8 @@ public final class MainActivity extends Activity {
             case PLAYLIST -> { detail = account.playlist(target.id); data = detail.items; }
             default -> throw new AssertionError(target.section);
         }
-        return new Page(detail == null ? null : detail.parent, data, more, SystemClock.elapsedRealtime());
+        return new Page(detail == null ? null : detail.parent, data, more,
+                SystemClock.elapsedRealtime(), false, index);
     }
 
     private void prepareResults() {
@@ -763,8 +774,9 @@ public final class MainActivity extends Activity {
         list = grid ? makeAlbumGrid() : makeCatalogList();
         list.setClipToPadding(false);
         list.setPadding(0, dp(5), 0, dp(4));
-        rows = new Rows(data.items, grid);
+        rows = new Rows(data.items, grid, data.artistIndex);
         list.setAdapter(rows);
+        if (data.artistIndex.sections().length > 1) list.setFastScrollEnabled(true);
         Scroll scroll = positions.get(scrollKey());
         if (scroll != null && scroll.row < data.items.size()) list.setSelectionFromTop(scroll.row, scroll.top);
         list.setOnItemClickListener((parent, view, position, id) -> {
@@ -890,7 +902,18 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
         params.leftMargin = showCover ? dp(14) : 0;
         String subtitle = playlist ? item.owner : item.artist;
-        if (!subtitle.isEmpty()) text.addView(label(subtitle, 18, TEXT));
+        if (item.kind == Navidrome.Kind.ALBUM && !item.artistId.isEmpty() && !subtitle.isEmpty()) {
+            TextView artistLink = button(subtitle + "  ›", false,
+                    () -> openDetail(Section.ARTIST, item.artistId, subtitle));
+            artistLink.setContentDescription("Ver artista " + subtitle);
+            artistLink.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            artistLink.setMaxLines(2);
+            artistLink.setEllipsize(TextUtils.TruncateAt.END);
+            artistLink.setMinHeight(dp(44));
+            text.addView(artistLink, new LinearLayout.LayoutParams(-1, -2));
+        } else if (!subtitle.isEmpty()) {
+            text.addView(label(subtitle, 18, TEXT));
+        }
         String info = switch (item.kind) {
             case ARTIST -> item.count == 1 ? "1 álbum" : item.count + " álbumes";
             case PLAYLIST -> songCount(item.count) + (item.seconds > 0 ? "  ·  " + formatTime(item.seconds) : "");
@@ -954,9 +977,19 @@ public final class MainActivity extends Activity {
     }
 
     private void showTrackOptions(Navidrome.Item item) {
+        boolean canOpenAlbum = !item.albumId.isEmpty()
+                && (destination.section != Section.ALBUM || !destination.id.equals(item.albumId));
+        String[] options = canOpenAlbum
+                ? new String[] {"Reproducir a continuación", "Añadir al final", "Ver álbum"}
+                : new String[] {"Reproducir a continuación", "Añadir al final"};
         new AlertDialog.Builder(this).setTitle(item.name)
-                .setItems(new String[] {"Reproducir a continuación", "Añadir al final"}, (dialog, option) ->
-                        addToQueue(item, option == 0))
+                .setItems(options, (dialog, option) -> {
+                    if (option == 2) {
+                        openDetail(Section.ALBUM, item.albumId, item.album.isEmpty() ? Section.ALBUM.label : item.album);
+                    } else {
+                        addToQueue(item, option == 0);
+                    }
+                })
                 .setNegativeButton("Cancelar", null)
                 .show();
     }
@@ -1095,7 +1128,8 @@ public final class MainActivity extends Activity {
 
         rootBody = column();
         root.addView(rootBody, new LinearLayout.LayoutParams(-1, 0, 1));
-        TextView heading = label(destination.label, 32, TEXT);
+        String title = detail && page != null && page.parent != null ? page.parent.name : destination.label;
+        TextView heading = label(title, 32, TEXT);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         heading.setMaxLines(2);
         heading.setEllipsize(TextUtils.TruncateAt.END);
@@ -1106,6 +1140,13 @@ public final class MainActivity extends Activity {
             listHeading.addView(control("↻", "Actualizar listas", this::refreshCurrentPage),
                     new LinearLayout.LayoutParams(dp(48), dp(48)));
             rootBody.addView(listHeading);
+        } else if (destination.section == Section.ARTISTS && page != null && page.artistIndex.sections().length > 1) {
+            LinearLayout artistHeading = line();
+            artistHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView index = button("A–Z", false, this::showArtistIndex);
+            index.setContentDescription("Índice de artistas");
+            artistHeading.addView(index, new LinearLayout.LayoutParams(-2, dp(44)));
+            rootBody.addView(artistHeading);
         } else {
             rootBody.addView(heading);
         }
@@ -1124,6 +1165,19 @@ public final class MainActivity extends Activity {
         makePlayer();
         addNavigation();
         updatePlayer();
+    }
+
+    private void showArtistIndex() {
+        ArtistIndex index = page.artistIndex;
+        AbsListView artists = list;
+        new AlertDialog.Builder(this).setTitle("Índice de artistas")
+                .setItems(index.sections(), (dialog, section) -> {
+                    if (list == artists && artists != null) {
+                        artists.setSelectionFromTop(index.firstPosition(section), 0);
+                    }
+                })
+                .setNegativeButton("Cerrar", null)
+                .show();
     }
 
     private void addHistoryControls() {
@@ -1942,14 +1996,20 @@ public final class MainActivity extends Activity {
         rootBody.addView(box, new LinearLayout.LayoutParams(-1, 0, 1));
     }
 
-    private final class Rows extends BaseAdapter {
+    private final class Rows extends BaseAdapter implements SectionIndexer {
         final List<Navidrome.Item> items;
         private final boolean tiles;
+        private final ArtistIndex index;
 
-        Rows(List<Navidrome.Item> items, boolean tiles) {
+        Rows(List<Navidrome.Item> items, boolean tiles, ArtistIndex index) {
             this.items = items;
             this.tiles = tiles;
+            this.index = index;
         }
+
+        @Override public Object[] getSections() { return index.sections(); }
+        @Override public int getPositionForSection(int section) { return index.firstPosition(section); }
+        @Override public int getSectionForPosition(int position) { return index.sectionAt(position); }
         @Override public int getCount() { return items.size(); }
         @Override public Navidrome.Item getItem(int position) { return items.get(position); }
         @Override public long getItemId(int position) { return position; }
@@ -1961,7 +2021,7 @@ public final class MainActivity extends Activity {
                 return tile;
             }
             Row row = recycled == null ? new Row() : (Row) recycled;
-            row.bind(getItem(position));
+            row.bind(getItem(position), index.headingAt(position));
             return row;
         }
     }
@@ -2042,7 +2102,7 @@ public final class MainActivity extends Activity {
             addView(favorite, new LayoutParams(dp(48), dp(48)));
         }
 
-        void bind(Navidrome.Item data) {
+        void bind(Navidrome.Item data, String group) {
             item = data;
             title.setText(data.name);
             boolean song = data.kind == Navidrome.Kind.SONG;
@@ -2050,7 +2110,9 @@ public final class MainActivity extends Activity {
             boolean hasCover = data.kind == Navidrome.Kind.ALBUM || playlist && !data.cover.isEmpty();
             cover.bind(api, hasCover ? data.cover : "", dp(48), !page.saved);
             cover.setVisibility(hasCover ? View.VISIBLE : View.GONE);
-            tag.setVisibility(hasCover ? View.GONE : View.VISIBLE);
+            boolean indexedArtist = data.kind == Navidrome.Kind.ARTIST && destination.section == Section.ARTISTS
+                    && page.artistIndex.sections().length != 0;
+            tag.setVisibility(hasCover ? View.GONE : indexedArtist && group.isEmpty() ? View.INVISIBLE : View.VISIBLE);
             if (song) {
                 boolean album = destination.section == Section.ALBUM;
                 tag.setText(album && data.track > 0 ? String.valueOf(data.track) : "♪");
@@ -2070,7 +2132,7 @@ public final class MainActivity extends Activity {
                 favorite.setVisibility(destination.section == Section.HISTORY ? View.GONE : View.VISIBLE);
             } else {
                 boolean artist = data.kind == Navidrome.Kind.ARTIST;
-                tag.setText(artist ? "♬" : playlist ? "≡" : "◉");
+                tag.setText(artist ? (indexedArtist ? group : "♬") : playlist ? "≡" : "◉");
                 String description = switch (data.kind) {
                     case ARTIST -> data.count == 1 ? "1 álbum" : data.count + " álbumes";
                     case PLAYLIST -> songCount(data.count) + (data.owner.isEmpty() ? "" : "  ·  " + data.owner);

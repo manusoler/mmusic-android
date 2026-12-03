@@ -48,13 +48,21 @@ public final class MMusicApiSmoke {
         require(!query(new URL(api.stream("a/b+ c", 0))).containsKey("maxBitRate"), "automatic bitrate by default");
         require(query(new URL(api.stream("a/b+ c", 128))).get("maxBitRate").equals("128"), "metered bitrate");
 
-        require(api.artists().get(0).name.equals("Björk & friends"), "artist groups and XML entities");
+        Navidrome.Result artists = api.artists();
+        require(artists.items.get(0).name.equals("Björk & friends"), "artist groups and XML entities");
+        ArtistIndex index = new ArtistIndex(artists.artistGroups);
+        require(java.util.Arrays.equals(index.sections(), new String[] {"B", "Ñ"})
+                && index.firstPosition(1) == 2 && index.sectionAt(1) == 0 && index.sectionAt(2) == 1
+                && index.headingAt(0).equals("B") && index.headingAt(1).isEmpty(),
+                "artist index offsets ignore empty groups");
         require(api.artist("ar0").items.get(0).name.equals("Álbum"), "artist albums");
         for (Navidrome.AlbumOrder order : Navidrome.AlbumOrder.values()) {
             require(api.albums(order, 60).get(0).name.equals(order.apiValue), "album order and page");
         }
         require(Navidrome.AlbumOrder.read("") == Navidrome.AlbumOrder.TITLE, "legacy album navigation");
-        List<Navidrome.Item> album = api.album("a0").items;
+        Navidrome.Result albumResult = api.album("a0");
+        List<Navidrome.Item> album = albumResult.items;
+        require(albumResult.parent.artistId.equals("ar0") && album.get(0).albumId.equals("a0"), "browse link ids");
         require(album.get(0).id.equals("first") && album.get(1).id.equals("second")
                 && album.get(2).id.equals("third"), "album disc and track order");
         require(api.favorites().get(0).starred, "favorite timestamp");
@@ -103,14 +111,16 @@ public final class MMusicApiSmoke {
                 require(params.get("time").equals("1234567") && params.get("submission").equals("true"), "scrobble params");
                 yield "";
             }
-            case "getArtists" -> "<artists><index name='B'><artist id='ar0' name='Björk &amp; friends'/></index></artists>";
+            case "getArtists" -> "<artists><index name='B'><artist id='ar0' name='Björk &amp; friends'/>"
+                    + "<artist id='ar1' name='Blur'/></index><index name='L'/>"
+                    + "<index name='Ñ'><artist id='ar2' name='Ñu'/></index></artists>";
             case "getArtist" -> "<artist id='ar0' name='Björk'><album id='a0' name='Álbum'/></artist>";
             case "getAlbumList2" -> {
                 require(params.get("size").equals("60") && params.get("offset").equals("60"), "album pagination params");
                 yield "<albumList2><album id='a0' name='" + params.get("type") + "'/></albumList2>";
             }
-            case "getAlbum" -> "<album id='a0'><song id='third' discNumber='2' track='1'/>"
-                    + "<song id='second' track='2'/><song id='first' track='1'/></album>";
+            case "getAlbum" -> "<album id='a0' artistId='ar0'><song id='third' discNumber='2' track='1'/>"
+                    + "<song id='second' track='2'/><song id='first' track='1' albumId='a0'/></album>";
             case "getPlaylists" -> "<playlists><playlist id='p+1' name='Temas' owner='ana' songCount='3'/></playlists>";
             case "getPlaylist" -> {
                 require(params.get("id").equals("p+1"), "encoded playlist id");
