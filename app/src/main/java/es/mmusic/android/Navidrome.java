@@ -130,6 +130,8 @@ final class Navidrome {
             plays = 0;
             readOnly = false;
         }
+
+        int discNumber() { return Math.max(1, disc); }
     }
 
     static final class ApiException extends IOException {
@@ -206,7 +208,7 @@ final class Navidrome {
     Result album(String id) throws IOException {
         Result result = request("getAlbum", "album", "id", id);
         // Stable ordering preserves the server's sequence when track tags are absent.
-        result.items.sort(Comparator.comparingInt((Item song) -> Math.max(1, song.disc))
+        result.items.sort(Comparator.comparingInt(Item::discNumber)
                 .thenComparingInt(song -> song.track > 0 ? song.track : Integer.MAX_VALUE));
         return result;
     }

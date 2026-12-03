@@ -68,6 +68,15 @@ public final class MMusicApiSmoke {
         require(albumResult.parent.artistId.equals("ar0") && album.get(0).albumId.equals("a0"), "browse link ids");
         require(album.get(0).id.equals("first") && album.get(1).id.equals("second")
                 && album.get(2).id.equals("third"), "album disc and track order");
+        AlbumDiscs discs = AlbumDiscs.from(album);
+        require(discs.headerCount() == 2 && discs.headerAt(0).equals(new AlbumDiscs.Disc(1, 0, 2))
+                && discs.headerAt(3).equals(new AlbumDiscs.Disc(2, 2, 3)),
+                "disc headers use track slices and treat missing disc numbers as the first disc");
+        require(discs.trackIndex(0) == -1 && discs.trackIndex(1) == 0 && discs.trackIndex(2) == 1
+                && discs.trackIndex(3) == -1 && discs.trackIndex(4) == 2 && discs.headerAt(4) == null,
+                "disc headers do not shift queue indices");
+        AlbumDiscs single = AlbumDiscs.from(album.subList(0, 2));
+        require(single.headerCount() == 0 && single.trackIndex(1) == 1, "single-disc album needs no headers");
         require(api.favorites().get(0).starred, "favorite timestamp");
         Navidrome.Item current = api.song("s+3");
         require(current.starred && current.albumId.equals("a0") && current.artistId.equals("ar0"),
@@ -108,7 +117,7 @@ public final class MMusicApiSmoke {
         expectXmlError("<subsonic-response status='failed'><error code='40'/></subsonic-response>", "contraseña");
         expectXmlError("<!DOCTYPE x [<!ENTITY file SYSTEM 'file:///etc/hostname'>]><subsonic-response status='ok'>&file;</subsonic-response>", "formato");
         expectXmlError("<html/>", "formato");
-        System.out.println("OK — authentication, proxy URL, artist and album navigation, search, favorites, playlists, full ranking, scrobble and invalid XML.");
+        System.out.println("OK — authentication, proxy URL, artist and album navigation, disc groups, search, favorites, playlists, full ranking, scrobble and invalid XML.");
     }
 
     private static String answer(URL url) throws IOException {

@@ -20,6 +20,7 @@ fi
     "$sources/RequestCancellation.java" \
     "$sources/Navidrome.java" \
     "$sources/AlbumPreviewStore.java" \
+    "$sources/AlbumDiscs.java" \
     "$sources/ArtworkDownload.java" \
     "$sources/ArtworkDiskCache.java" \
     "$sources/CatalogItems.java" \

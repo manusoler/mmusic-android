@@ -856,6 +856,8 @@ public final class MainActivity extends Activity {
         };
         boolean filterable = !playable.isEmpty() && (destination.section == Section.PLAYLIST
                 || destination.section == Section.FAVORITES);
+        boolean albumTracks = destination.section == Section.ALBUM;
+        List<Navidrome.Item> visibleItems = filterable || albumTracks ? playable : data.items;
         TextView playButton = null;
         TextView shuffleButton = null;
         if (!playable.isEmpty() && (destination.section == Section.ALBUM
@@ -877,7 +879,7 @@ public final class MainActivity extends Activity {
             placement.topMargin = dp(8);
             rootBody.addView(play, placement);
         }
-        if (data.items.isEmpty() && !data.more) {
+        if (visibleItems.isEmpty() && !data.more) {
             String empty = switch (destination.section) {
                 case SEARCH -> destination.id.isEmpty() ? "Busca un artista, un álbum o una canción."
                         : "No hay resultados para esta búsqueda.";
@@ -886,6 +888,7 @@ public final class MainActivity extends Activity {
                     default -> "Aquí todavía no hay álbumes.";
                 };
                 case FAVORITES -> "Pulsa el corazón de una canción para añadirla a tus favoritas.";
+                case ALBUM -> "Este álbum no contiene canciones.";
                 case RANK -> "El servidor todavía no registra reproducciones de canciones.";
                 case HISTORY -> "Cuando escuches una canción, aparecerá aquí.";
                 case DISCOVERY -> destination.id.isEmpty() ? "No hay canciones disponibles."
@@ -908,20 +911,27 @@ public final class MainActivity extends Activity {
         }
         list.setClipToPadding(false);
         list.setPadding(0, dp(5), 0, dp(4));
-        rows = new Rows(filterable ? playable : data.items, grid, data.artistIndex);
+        AlbumDiscs discs = albumTracks ? AlbumDiscs.from(playable) : AlbumDiscs.EMPTY;
+        rows = new Rows(visibleItems, grid, data.artistIndex, discs);
         list.setAdapter(rows);
         if (data.artistIndex.sections().length > 1) list.setFastScrollEnabled(true);
         Scroll scroll = positions.get(scrollKey());
         if (scroll != null && scroll.row < rows.getCount()) list.setSelectionFromTop(scroll.row, scroll.top);
         list.setOnItemClickListener((parent, view, position, id) -> {
-            if (position >= rows.items.size()) return;
-            Navidrome.Item item = rows.items.get(position);
+            if (position >= rows.getCount()) return;
+            AlbumDiscs.Disc disc = discs.headerAt(position);
+            if (disc != null) {
+                showDiscPlayback(disc, playable);
+                return;
+            }
+            int trackIndex = discs.trackIndex(position);
+            Navidrome.Item item = rows.items.get(trackIndex);
             if (destination.section == Section.PLAYLIST_PICKER) {
                 addToServerPlaylist(item);
             } else if (item.kind == Navidrome.Kind.SONG) {
                 List<Navidrome.Item> queue = filterable ? rows.items
                         : destination.section == Section.SEARCH ? songs(rows.items) : playable;
-                int index = filterable ? position : queue.indexOf(item);
+                int index = filterable || albumTracks ? trackIndex : queue.indexOf(item);
                 if (index >= 0) play(queue, index, false);
             } else {
                 open(item);
@@ -929,8 +939,9 @@ public final class MainActivity extends Activity {
         });
         if (!playable.isEmpty()) {
             list.setOnItemLongClickListener((parent, view, position, id) -> {
+                if (position >= rows.getCount()) return false;
                 Navidrome.Item item = rows.getItem(position);
-                if (item.kind != Navidrome.Kind.SONG) return false;
+                if (item == null || item.kind != Navidrome.Kind.SONG) return false;
                 showTrackOptions(item);
                 return true;
             });
@@ -939,6 +950,15 @@ public final class MainActivity extends Activity {
         rootBody.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         if (destination.section == Section.ALBUMS || data.more) addPagination();
         reportFirstContent();
+    }
+
+    private void showDiscPlayback(AlbumDiscs.Disc disc, List<Navidrome.Item> album) {
+        List<Navidrome.Item> tracks = album.subList(disc.start(), disc.end());
+        new AlertDialog.Builder(this).setTitle("Disco " + disc.number())
+                .setItems(new String[] {"Reproducir disco", "Aleatorio en este disco"},
+                        (dialog, option) -> play(tracks, 0, option == 1))
+                .setNegativeButton("Cerrar", null)
+                .show();
     }
 
     private void addTrackFilter(List<Navidrome.Item> tracks, AbsListView results, Rows adapter,
@@ -2553,21 +2573,36 @@ public final class MainActivity extends Activity {
         List<Navidrome.Item> items;
         private final boolean tiles;
         private final ArtistIndex index;
+        private final AlbumDiscs discs;
 
-        Rows(List<Navidrome.Item> items, boolean tiles, ArtistIndex index) {
+        Rows(List<Navidrome.Item> items, boolean tiles, ArtistIndex index, AlbumDiscs discs) {
             this.items = items;
             this.tiles = tiles;
             this.index = index;
+            this.discs = discs;
         }
 
         @Override public Object[] getSections() { return index.sections(); }
         @Override public int getPositionForSection(int section) { return index.firstPosition(section); }
         @Override public int getSectionForPosition(int position) { return index.sectionAt(position); }
-        @Override public int getCount() { return items.size(); }
-        @Override public Navidrome.Item getItem(int position) { return items.get(position); }
+        @Override public int getCount() { return items.size() + discs.headerCount(); }
+        @Override public Navidrome.Item getItem(int position) {
+            int track = discs.trackIndex(position);
+            return track >= 0 ? items.get(track) : null;
+        }
         @Override public long getItemId(int position) { return position; }
+        @Override public int getViewTypeCount() { return discs.headerCount() == 0 ? 1 : 2; }
+        @Override public int getItemViewType(int position) { return discs.headerAt(position) == null ? 0 : 1; }
 
         @Override public View getView(int position, View recycled, ViewGroup parent) {
+            AlbumDiscs.Disc disc = discs.headerAt(position);
+            if (disc != null) {
+                TextView heading = recycled == null ? makeDiscHeading() : (TextView) recycled;
+                String title = "Disco " + disc.number() + "  ·  " + songCount(disc.end() - disc.start());
+                heading.setText(title);
+                heading.setContentDescription(title + ". Opciones de reproducción");
+                return heading;
+            }
             if (tiles) {
                 AlbumTile tile = recycled == null ? new AlbumTile() : (AlbumTile) recycled;
                 tile.bind(getItem(position));
@@ -2576,6 +2611,21 @@ public final class MainActivity extends Activity {
             Row row = recycled == null ? new Row() : (Row) recycled;
             row.bind(getItem(position), index.headingAt(position));
             return row;
+        }
+
+        private TextView makeDiscHeading() {
+            TextView heading = label("", 15, ACCENT);
+            heading.setMinHeight(dp(48));
+            heading.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            heading.setPadding(dp(12), dp(6), dp(12), dp(6));
+            heading.setCompoundDrawablePadding(dp(8));
+            heading.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ic_play, 0);
+            heading.setCompoundDrawableTintList(ColorStateList.valueOf(ACCENT));
+            heading.setBackground(touch(SURFACE, 10));
+            heading.setAccessibilityDelegate(BUTTON_ACCESSIBILITY);
+            if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+            return heading;
         }
     }
 
