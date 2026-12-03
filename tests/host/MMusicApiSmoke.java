@@ -66,6 +66,13 @@ public final class MMusicApiSmoke {
         require(album.get(0).id.equals("first") && album.get(1).id.equals("second")
                 && album.get(2).id.equals("third"), "album disc and track order");
         require(api.favorites().get(0).starred, "favorite timestamp");
+        Navidrome.Item current = api.song("s+3");
+        require(current.starred && current.albumId.equals("a0") && current.artistId.equals("ar0"),
+                "current track favorite state and links");
+        try {
+            api.song("other");
+            throw new AssertionError("incorrect song returned");
+        } catch (Navidrome.ApiException expected) {}
         List<Navidrome.Item> genres = api.genres();
         require(genres.size() == 1 && genres.get(0).kind == Navidrome.Kind.GENRE
                 && genres.get(0).name.equals("Rock & canción") && genres.get(0).count == 83, "genre names and counts");
@@ -126,6 +133,10 @@ public final class MMusicApiSmoke {
             }
             case "getAlbum" -> "<album id='a0' artistId='ar0'><song id='third' discNumber='2' track='1'/>"
                     + "<song id='second' track='2'/><song id='first' track='1' albumId='a0'/></album>";
+            case "getSong" -> {
+                require(params.get("id").equals("s+3") || params.get("id").equals("other"), "encoded song ID");
+                yield "<song id='s+3' title='Tema' albumId='a0' artistId='ar0' starred='2026-01-01T00:00:00Z'/>";
+            }
             case "getGenres" -> "<genres><genre songCount='83' albumCount='12'>Rock &amp; canción</genre>"
                     + "<genre songCount='0'>Vacío</genre></genres>";
             case "getRandomSongs" -> {

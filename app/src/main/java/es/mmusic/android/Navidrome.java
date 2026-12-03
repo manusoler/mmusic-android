@@ -213,6 +213,12 @@ final class Navidrome {
         return request("getPlaylist", "playlist", "id", id);
     }
 
+    Item song(String id) throws IOException {
+        Item track = request("getSong", "song", "id", id).parent;
+        if (track == null || !id.equals(track.id)) throw new ApiException("Navidrome no devolvió la canción solicitada.");
+        return track;
+    }
+
     List<Item> genres() throws IOException {
         return request("getGenres", "genres").items;
     }

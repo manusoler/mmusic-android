@@ -187,6 +187,9 @@ public final class MainActivity extends Activity {
     private final Runnable reconnectPlayer = this::connectPlayer;
     private AlertDialog queueDialog;
     private QueueRows queueRows;
+    private AlertDialog trackDialog;
+    private Future<?> trackLookup;
+    private RequestCancellation trackLookupCancellation;
     private Runnable pendingPlayback;
     private final ArrayList<Runnable> queuedEdits = new ArrayList<>();
     private Future<?> queuePreparation;
@@ -200,6 +203,7 @@ public final class MainActivity extends Activity {
         }
 
         @Override public void onEvents(Player player, Player.Events events) {
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) && trackDialog != null) trackDialog.dismiss();
             updatePlayer();
             if (queueRows == null) return;
             if (events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) {
@@ -363,6 +367,7 @@ public final class MainActivity extends Activity {
         artwork.setVisible(false);
         updateArtworkPolicy();
         if (queueDialog != null) queueDialog.dismiss();
+        if (trackDialog != null) trackDialog.dismiss();
         main.removeCallbacks(progress);
         if (!setup && (destination.section == Section.RANK && loadTask != null
                 || destination.section == Section.SEARCH && page == null && (searchScheduled || loadTask != null))) {
@@ -394,6 +399,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         cancelLoad();
+        cancelTrackLookup();
         catalog.shutdownNow();
         cancelQueuePreparation();
         playlistPreparation.shutdownNow();
@@ -443,6 +449,7 @@ public final class MainActivity extends Activity {
                         controller = null;
                         controllerFuture = null;
                         if (queueDialog != null) queueDialog.dismiss();
+                        if (trackDialog != null) trackDialog.dismiss();
                         updatePlayer();
                         retryController();
                     }
@@ -1005,21 +1012,27 @@ public final class MainActivity extends Activity {
     }
 
     private void showTrackOptions(Navidrome.Item item) {
-        boolean canOpenAlbum = !item.albumId.isEmpty()
-                && (destination.section != Section.ALBUM || !destination.id.equals(item.albumId));
-        String[] options = canOpenAlbum
+        String[] options = canOpenSongAlbum(item)
                 ? new String[] {"Reproducir a continuación", "Añadir al final", "Ver álbum"}
                 : new String[] {"Reproducir a continuación", "Añadir al final"};
         new AlertDialog.Builder(this).setTitle(item.name)
                 .setItems(options, (dialog, option) -> {
                     if (option == 2) {
-                        openDetail(Section.ALBUM, item.albumId, item.album.isEmpty() ? Section.ALBUM.label : item.album);
+                        openSongAlbum(item);
                     } else {
                         addToQueue(item, option == 0);
                     }
                 })
                 .setNegativeButton("Cancelar", null)
                 .show();
+    }
+
+    private boolean canOpenSongAlbum(Navidrome.Item song) {
+        return !song.albumId.isEmpty() && (destination.section != Section.ALBUM || !destination.id.equals(song.albumId));
+    }
+
+    private void openSongAlbum(Navidrome.Item song) {
+        openDetail(Section.ALBUM, song.albumId, song.album.isEmpty() ? Section.ALBUM.label : song.album);
     }
 
     private void addToQueue(Navidrome.Item item, boolean next) {
@@ -1697,6 +1710,10 @@ public final class MainActivity extends Activity {
         });
         repeatToggle = addPlaybackAction(controls, "Repetir", this::showRepeatModes);
         addPlaybackAction(controls, "Cola", this::showQueue);
+        TextView options = control("⋯", "Opciones de la canción actual", this::showCurrentTrack);
+        LinearLayout.LayoutParams menuPlacement = new LinearLayout.LayoutParams(dp(48), dp(48));
+        menuPlacement.leftMargin = dp(4);
+        controls.addView(options, menuPlacement);
         seekPanel.addView(controls);
         playerPanel.addView(seekPanel);
         root.addView(playerPanel);
@@ -1710,6 +1727,99 @@ public final class MainActivity extends Activity {
         if (controls.getChildCount() != 0) placement.leftMargin = dp(4);
         controls.addView(view, placement);
         return view;
+    }
+
+    private void showCurrentTrack() {
+        MediaItem current = controller == null ? null : controller.getCurrentMediaItem();
+        if (current == null || trackDialog != null) return;
+        Uri uri = current.requestMetadata.mediaUri;
+        if (uri == null || !api.identity.equals(uri.getAuthority())) return;
+        LinearLayout content = column();
+        content.setPadding(dp(20), dp(10), dp(20), dp(8));
+        String title = TextUtils.isEmpty(current.mediaMetadata.title) ? "Canción actual"
+                : current.mediaMetadata.title.toString();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(content)
+                .setNegativeButton("Cerrar", null).create();
+        trackDialog = dialog;
+        dialog.setOnDismissListener(window -> {
+            if (trackDialog != dialog) return;
+            trackDialog = null;
+            cancelTrackLookup();
+        });
+        dialog.show();
+        loadCurrentTrack(dialog, content, current.mediaId);
+    }
+
+    private void loadCurrentTrack(AlertDialog dialog, LinearLayout content, String id) {
+        content.removeAllViews();
+        TextView status = label("Consultando la canción…", 15, MUTED);
+        status.setPadding(0, dp(10), 0, dp(10));
+        content.addView(status);
+        RequestCancellation scope = new RequestCancellation(disconnects);
+        trackLookupCancellation = scope;
+        Navidrome account = api.cancellable(scope);
+        trackLookup = catalog.submit(() -> {
+            try {
+                Navidrome.Item song = account.song(id);
+                main.post(() -> {
+                    if (trackDialog != dialog || !dialog.isShowing() || trackLookupCancellation != scope) return;
+                    trackLookup = null;
+                    trackLookupCancellation = null;
+                    showCurrentTrackActions(dialog, content, song);
+                });
+            } catch (IOException failure) {
+                main.post(() -> {
+                    if (trackDialog != dialog || !dialog.isShowing() || trackLookupCancellation != scope) return;
+                    trackLookup = null;
+                    trackLookupCancellation = null;
+                    status.setText(connectionError(failure));
+                    addTrackAction(content, "Reintentar", () -> loadCurrentTrack(dialog, content, id));
+                });
+            }
+        });
+    }
+
+    private void showCurrentTrackActions(AlertDialog dialog, LinearLayout content, Navidrome.Item song) {
+        content.removeAllViews();
+        addTrackAction(content, song.starred ? "Quitar de favoritas" : "Añadir a favoritas", () -> {
+            if (changingFavorites.contains(song.id)) {
+                toast("Actualizando esta canción…");
+                return;
+            }
+            dialog.dismiss();
+            changeFavorite(song);
+        });
+        if (canOpenSongAlbum(song)) {
+            addTrackAction(content, "Ver álbum", () -> {
+                dialog.dismiss();
+                openSongAlbum(song);
+            });
+        }
+        if (!song.artistId.isEmpty()
+                && (destination.section != Section.ARTIST || !destination.id.equals(song.artistId))) {
+            addTrackAction(content, "Ver artista", () -> {
+                dialog.dismiss();
+                openDetail(Section.ARTIST, song.artistId, song.artist.isEmpty() ? Section.ARTIST.label : song.artist);
+            });
+        }
+    }
+
+    private void addTrackAction(LinearLayout content, String label, Runnable action) {
+        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(48));
+        if (content.getChildCount() != 0) placement.topMargin = dp(6);
+        content.addView(button(label, false, action), placement);
+    }
+
+    private void cancelTrackLookup() {
+        if (trackLookupCancellation != null) {
+            trackLookupCancellation.cancel();
+            trackLookupCancellation = null;
+        }
+        if (trackLookup != null) {
+            trackLookup.cancel(true);
+            if (trackLookup instanceof Runnable scheduled) catalog.remove(scheduled);
+            trackLookup = null;
+        }
     }
 
     private void showSleepTimer() {
