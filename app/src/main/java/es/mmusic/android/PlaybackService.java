@@ -19,9 +19,11 @@ import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.exoplayer.source.ShuffleOrder;
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
@@ -84,8 +86,19 @@ public final class PlaybackService extends MediaSessionService implements Player
                 .build();
         AudioAttributes audio = new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build();
+        ProgressiveMediaSource.Factory media = new ProgressiveMediaSource.Factory(sources)
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy() {
+                    @Override public long getRetryDelayMsFor(LoadErrorInfo error) {
+                        if (error.exception instanceof HttpDataSource.InvalidResponseCodeException response
+                                && response.responseCode >= 400 && response.responseCode < 500
+                                && response.responseCode != 408 && response.responseCode != 429) {
+                            return C.TIME_UNSET;
+                        }
+                        return super.getRetryDelayMsFor(error);
+                    }
+                });
         player = new ExoPlayer.Builder(this)
-                .setMediaSourceFactory(new ProgressiveMediaSource.Factory(sources))
+                .setMediaSourceFactory(media)
                 .setLoadControl(buffers)
                 .setAudioAttributes(audio, true)
                 .setHandleAudioBecomingNoisy(true)

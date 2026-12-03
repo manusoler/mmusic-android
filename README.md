@@ -8,7 +8,7 @@ Cliente de Navidrome para Android 8.0 o posterior. Introduce la URL base del ser
 - Abre **Más oídas** para consultar tus 50 canciones con más reproducciones según Navidrome. La aplicación comunica al servidor las reproducciones que superan la mitad de la canción o dos minutos, lo que suceda primero.
 - Mantén pulsada una canción para añadirla al final de la cola o reproducirla justo después de la actual. Para quitar una canción, mantenla pulsada en la vista **Cola**.
 - Al volver a abrir la app puedes retomar la última cola, con la pista, el punto de escucha y el orden aleatorio y el modo de repetición guardados. La música se reanuda al pulsar Reproducir.
-- El minirreproductor muestra la portada de la canción cuando Navidrome la tiene. Pulsa el título o la portada para abrir la barra de progreso, activar el modo aleatorio, repetir una canción o toda la cola, o saltar a otra pista. Puedes pausar y saltar canciones desde la notificación de Android y la pantalla de bloqueo.
+- El minirreproductor muestra la portada de la canción cuando Navidrome la tiene. Pulsa el título o la portada para abrir la barra de progreso, activar el modo aleatorio, repetir una canción o toda la cola, o saltar a otra pista. Puedes pausar y saltar canciones desde la notificación de Android y la pantalla de bloqueo. Si falla el audio, el minirreproductor muestra el motivo y permite reintentar o seguir con otra pista.
 
 En **Ajustes → Ahorro de datos** puedes limitar las descargas en redes medidas. La app conserva las portadas ya cargadas y solicita a Navidrome un máximo de 128 kb/s al abrir el audio. La velocidad efectiva depende de la transcodificación del servidor. El ajuste viene desactivado.
 

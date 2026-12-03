@@ -196,7 +196,7 @@ public final class MainActivity extends Activity {
         }
 
         @Override public void onPlayerError(PlaybackException error) {
-            toast("No se pudo reproducir la canción. Pulsa Reproducir para reintentar.");
+            toast(playbackError(error));
         }
     };
 
@@ -1420,15 +1420,11 @@ public final class MainActivity extends Activity {
         metadata.addView(playerSubtitle);
         track.addView(metadata, new LinearLayout.LayoutParams(0, dp(50), 1));
         mini.addView(track, new LinearLayout.LayoutParams(0, dp(50), 1));
-        playerPrevious = control("‹", "Canción anterior", () -> {
-            if (controller != null) controller.seekToPrevious();
-        });
+        playerPrevious = control("‹", "Canción anterior", () -> skipTrack(false));
         mini.addView(playerPrevious, new LinearLayout.LayoutParams(dp(44), dp(48)));
         playToggle = control("▶", "Reproducir", this::togglePlayback);
         mini.addView(playToggle, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        playerNext = control("›", "Siguiente canción", () -> {
-            if (controller != null) controller.seekToNextMediaItem();
-        });
+        playerNext = control("›", "Siguiente canción", () -> skipTrack(true));
         mini.addView(playerNext, new LinearLayout.LayoutParams(dp(44), dp(48)));
         playerPanel.addView(mini);
 
@@ -1499,9 +1495,48 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
+    private void skipTrack(boolean forward) {
+        MediaController player = controller;
+        if (player == null) return;
+        boolean failed = player.getPlayerError() != null;
+        if (forward) {
+            if (!player.hasNextMediaItem()) return;
+            player.seekToNextMediaItem();
+        } else {
+            player.seekToPrevious();
+        }
+        if (failed) {
+            player.prepare();
+            player.play();
+        }
+    }
+
+    private String playbackError(PlaybackException error) {
+        return switch (error.errorCode) {
+            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
+                    network != null && network.getActiveNetwork() == null
+                            ? "Sin conexión de red" : "No se puede conectar con Navidrome";
+            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                    PlaybackException.ERROR_CODE_TIMEOUT -> "El servidor tardó demasiado en responder";
+            case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                    PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE -> "Navidrome no pudo enviar el audio";
+            case PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "La canción no está disponible";
+            case PlaybackException.ERROR_CODE_IO_NO_PERMISSION -> "No hay permiso para reproducir esta canción";
+            case PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+                    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> "Formato de audio incompatible";
+            default -> "No se pudo reproducir esta canción";
+        };
+    }
+
     private void togglePlayback() {
         if (controller == null) return;
-        if (controller.getPlayerError() != null || controller.getPlaybackState() == Player.STATE_IDLE) {
+        PlaybackException error = controller.getPlayerError();
+        if (error != null && error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                && network != null && network.getActiveNetwork() == null) {
+            toast("Conecta el móvil a la red para reintentar.");
+            return;
+        }
+        if (error != null || controller.getPlaybackState() == Player.STATE_IDLE) {
             controller.prepare();
             controller.play();
         } else if (controller.getPlaybackState() == Player.STATE_ENDED) {
@@ -1528,15 +1563,16 @@ public final class MainActivity extends Activity {
         String cover = itemUri != null && api.identity.equals(itemUri.getAuthority()) ? MusicTrack.artworkId(itemUri) : "";
         playerCover.bind(api, cover, dp(42));
         MediaMetadata metadata = controller.getMediaMetadata();
-        CharSequence subtitle = controller.getPlaybackState() == Player.STATE_BUFFERING ? "Cargando audio…"
-                : controller.getPlayerError() != null ? "Error de reproducción"
+        PlaybackException error = controller.getPlayerError();
+        CharSequence subtitle = error != null ? playbackError(error)
+                : controller.getPlaybackState() == Player.STATE_BUFFERING ? "Cargando audio…"
                 : TextUtils.isEmpty(metadata.artist) ? metadata.albumTitle : metadata.artist;
         if (!TextUtils.equals(playerTitle.getText(), metadata.title)) playerTitle.setText(metadata.title);
         if (!TextUtils.equals(playerSubtitle.getText(), subtitle)) playerSubtitle.setText(subtitle);
-        boolean pause = controller.getPlayWhenReady() && controller.getPlayerError() == null
+        boolean pause = controller.getPlayWhenReady() && error == null
                 && controller.getPlaybackState() != Player.STATE_ENDED;
-        playToggle.setText(pause ? "❚❚" : "▶");
-        playToggle.setContentDescription(pause ? "Pausar" : "Reproducir");
+        playToggle.setText(error != null ? "↻" : pause ? "❚❚" : "▶");
+        playToggle.setContentDescription(error != null ? "Reintentar reproducción" : pause ? "Pausar" : "Reproducir");
         playerPrevious.setEnabled(controller.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS));
         playerNext.setEnabled(controller.hasNextMediaItem());
         playerNext.setAlpha(controller.hasNextMediaItem() ? 1f : .45f);
