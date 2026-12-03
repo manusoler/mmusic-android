@@ -15,7 +15,7 @@ import java.util.List;
 final class QueueStore {
     private static final int QUEUE_FORMAT = 3;
     private static final int CURSOR_FORMAT = 2;
-    private static final int MAX_TRACKS = 100_000;
+    static final int MAX_TRACKS = 100_000;
     private final Path queueFile;
     private final Path cursorFile;
 

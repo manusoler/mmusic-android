@@ -1,8 +1,11 @@
 package es.mmusic.android;
 
 import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.List;
 
@@ -61,6 +64,7 @@ public final class MMusicQueueSmoke {
             broken.writeUTF("account");
         }
         require(!store.hasSavedQueue("account"), "truncated queue header does not start player");
+        checkPendingWrites(store, tracks);
         store.clear();
         require(store.load("account") == null, "clear removes snapshot");
         require(!store.hasSavedQueue("account"), "startup skips a cleared queue");
@@ -68,7 +72,53 @@ public final class MMusicQueueSmoke {
             require(files.findAny().isEmpty(), "no temporary files");
         }
         Files.delete(directory);
-        System.out.println("OK — queue snapshots, position, shuffle, repeat, account separation and corrupted checkpoints.");
+        System.out.println("OK — queue snapshots, position, shuffle, repeat, account separation and coalesced writes.");
+    }
+
+    private static void checkPendingWrites(QueueStore store, List<QueueStore.Track> tracks) throws IOException {
+        ArrayDeque<Runnable> worker = new ArrayDeque<>();
+        QueueWrites writes = new QueueWrites(worker::add);
+        QueueStore.Cursor initial = new QueueStore.Cursor("new", 0, 0, true, false, 0, 0, false, 0);
+        QueueStore.Cursor newest = new QueueStore.Cursor("new", 1, 21_337, true, false, 399, 0, true, 2);
+        QueueStore.Queue latest = new QueueStore.Queue("account", tracks, new int[] {1, 0}, initial);
+
+        writes.savePlaylist(() -> { throw new AssertionError("wrote an obsolete playlist"); });
+        writes.saveCursor(() -> { throw new AssertionError("wrote an obsolete cursor"); });
+        writes.savePlaylist(() -> {
+            writes.saveCursor(() -> saveCursor(store, newest));
+            try {
+                store.save(latest);
+            } catch (IOException error) {
+                throw new UncheckedIOException(error);
+            }
+        });
+        writes.saveCursor(() -> { throw new AssertionError("wrote a superseded position"); });
+        writes.saveCursor(() -> saveCursor(store, initial));
+        require(worker.size() == 1, "burst schedules one disk task");
+        worker.remove().run();
+        require(store.load("account").cursor().equals(initial) && worker.size() == 1,
+                "write arriving during a flush remains queued");
+        worker.remove().run();
+        require(store.load("account").cursor().equals(newest), "restores latest position for latest queue");
+
+        writes.saveCursor(() -> { throw new AssertionError("wrote a cursor for a cleared queue"); });
+        writes.savePlaylist(() -> {
+            try {
+                store.clear();
+            } catch (IOException error) {
+                throw new UncheckedIOException(error);
+            }
+        });
+        worker.remove().run();
+        require(!store.hasSavedQueue("account"), "clearing the queue supersedes queued cursor");
+    }
+
+    private static void saveCursor(QueueStore store, QueueStore.Cursor cursor) {
+        try {
+            store.saveCursor(cursor);
+        } catch (IOException error) {
+            throw new UncheckedIOException(error);
+        }
     }
 
     private static void require(boolean valid, String label) {

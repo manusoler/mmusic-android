@@ -30,6 +30,7 @@ fi
     "$sources/QueueOrder.java" \
     "$sources/SleepTimer.java" \
     "$sources/QueueStore.java" \
+    "$sources/QueueWrites.java" \
     "$sources/TrackFilter.java" \
     "$tests"/*.java
 

@@ -60,6 +60,7 @@ public final class PlaybackService extends MediaSessionService implements Player
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService reports = Executors.newSingleThreadExecutor();
+    private final QueueWrites queueWrites = new QueueWrites(SNAPSHOTS);
     private final Runnable reportThreshold = this::checkReport;
     private final Runnable checkpoint = this::checkpoint;
     private final SleepTimer sleepTimer = new SleepTimer();
@@ -404,15 +405,16 @@ public final class PlaybackService extends MediaSessionService implements Player
     }
 
     private void saveQueue(Timeline timeline) {
-        if (timeline.isEmpty()) {
+        int size = timeline.getWindowCount();
+        if (size == 0 || size > QueueStore.MAX_TRACKS) {
             queueRevision = null;
             lastCursor = null;
             handler.removeCallbacks(checkpoint);
-            SNAPSHOTS.execute(() -> {
+            queueWrites.savePlaylist(() -> {
                 try {
                     queueStore.clear();
                 } catch (IOException ignored) {
-                    // The active queue has already been cleared.
+                    // Clearing local storage does not affect the active player.
                 }
             });
             return;
@@ -425,8 +427,7 @@ public final class PlaybackService extends MediaSessionService implements Player
         saveElapsed();
         QueueStore.Cursor initial = playbackCursor();
         lastCursor = initial;
-        SNAPSHOTS.execute(() -> {
-            int size = timeline.getWindowCount();
+        queueWrites.savePlaylist(() -> {
             ArrayList<QueueStore.Track> tracks = new ArrayList<>(size);
             Timeline.Window window = new Timeline.Window();
             for (int i = 0; i < size; i++) {
@@ -447,7 +448,7 @@ public final class PlaybackService extends MediaSessionService implements Player
         QueueStore.Cursor cursor = playbackCursor();
         if (!cursor.equals(lastCursor)) {
             lastCursor = cursor;
-            SNAPSHOTS.execute(() -> {
+            queueWrites.saveCursor(() -> {
                 try {
                     queueStore.saveCursor(cursor);
                 } catch (IOException ignored) {
