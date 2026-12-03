@@ -29,6 +29,7 @@ fi
     "$sources/ListeningHistory.java" \
     "$sources/QueueOrder.java" \
     "$sources/SleepTimer.java" \
+    "$sources/SongLyrics.java" \
     "$sources/QueueStore.java" \
     "$sources/QueueWrites.java" \
     "$sources/TrackFilter.java" \

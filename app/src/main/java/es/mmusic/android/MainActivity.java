@@ -75,6 +75,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
     private static final int BACKGROUND = Color.rgb(16, 23, 25);
@@ -234,6 +235,8 @@ public final class MainActivity extends Activity {
     private AlertDialog queueDialog, queueTrackDialog;
     private QueueRows queueRows;
     private AlertDialog trackDialog;
+    private LyricsRows lyricsRows;
+    private final LruCache<String, SongLyrics> recentLyrics = new LruCache<>(3);
     private Future<?> trackLookup;
     private RequestCancellation trackLookupCancellation;
     private Runnable pendingPlayback;
@@ -2061,6 +2064,7 @@ public final class MainActivity extends Activity {
                 artwork.clear();
                 changingFavorites.clear();
                 favoriteTab = FavoriteTab.SONGS;
+                recentLyrics.evictAll();
                 savingPlaylistSongs.clear();
                 select(Section.ALBUMS);
                 restorePlayerIfNeeded();
@@ -2171,7 +2175,8 @@ public final class MainActivity extends Activity {
         shuffleToggle.setImageTintList(PLAYBACK_MODE_TINT);
         repeatToggle.setImageTintList(PLAYBACK_MODE_TINT);
         addPlaybackAction(controls, R.drawable.ic_playlists, "Cola de reproducción", this::showQueue);
-        addPlaybackAction(controls, R.drawable.ic_more, "Opciones de la canción actual", this::showCurrentTrack);
+        addPlaybackAction(controls, R.drawable.ic_lyrics, "Letra de la canción", () -> showTrackDialog(true));
+        addPlaybackAction(controls, R.drawable.ic_more, "Opciones de la canción actual", () -> showTrackDialog(false));
         seekPanel.addView(controls);
         playerPanel.addView(seekPanel);
         root.addView(playerPanel);
@@ -2201,7 +2206,7 @@ public final class MainActivity extends Activity {
         playerCover.setVisibility(!compactPlayer || expanded ? View.VISIBLE : View.GONE);
     }
 
-    private void showCurrentTrack() {
+    private void showTrackDialog(boolean lyrics) {
         MediaItem current = controller == null ? null : controller.getCurrentMediaItem();
         if (current == null || trackDialog != null) return;
         Uri uri = current.requestMetadata.mediaUri;
@@ -2210,21 +2215,41 @@ public final class MainActivity extends Activity {
         content.setPadding(dp(20), dp(10), dp(20), dp(8));
         String title = TextUtils.isEmpty(current.mediaMetadata.title) ? "Canción actual"
                 : current.mediaMetadata.title.toString();
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(content)
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(lyrics ? "Letra · " + title : title).setView(content)
                 .setNegativeButton("Cerrar", null).create();
         trackDialog = dialog;
         dialog.setOnDismissListener(window -> {
             if (trackDialog != dialog) return;
             trackDialog = null;
+            lyricsRows = null;
             cancelTrackLookup();
         });
         dialog.show();
-        loadCurrentTrack(dialog, content, current.mediaId);
+        if (lyrics) {
+            SongLyrics cached = recentLyrics.get(current.mediaId);
+            if (cached != null) {
+                showLyrics(content, cached);
+            } else {
+                loadTrackDetails(dialog, content, "Buscando letra…", account -> account.lyrics(current.mediaId), result -> {
+                    if (!result.lines().isEmpty()) recentLyrics.put(current.mediaId, result);
+                    showLyrics(content, result);
+                });
+            }
+        } else {
+            loadTrackDetails(dialog, content, "Consultando la canción…", account -> account.song(current.mediaId),
+                    song -> showCurrentTrackActions(dialog, content, song));
+        }
     }
 
-    private void loadCurrentTrack(AlertDialog dialog, LinearLayout content, String id) {
+    @FunctionalInterface
+    private interface TrackDetails<T> {
+        T load(Navidrome account) throws IOException;
+    }
+
+    private <T> void loadTrackDetails(AlertDialog dialog, LinearLayout content, String loading,
+                                      TrackDetails<T> request, Consumer<T> render) {
         content.removeAllViews();
-        TextView status = label("Consultando la canción…", 15, MUTED);
+        TextView status = label(loading, 15, MUTED);
         status.setPadding(0, dp(10), 0, dp(10));
         content.addView(status);
         RequestCancellation scope = new RequestCancellation(disconnects);
@@ -2232,12 +2257,12 @@ public final class MainActivity extends Activity {
         Navidrome account = api.cancellable(scope);
         trackLookup = catalog.submit(() -> {
             try {
-                Navidrome.Item song = account.song(id);
+                T result = request.load(account);
                 main.post(() -> {
                     if (trackDialog != dialog || !dialog.isShowing() || trackLookupCancellation != scope) return;
                     trackLookup = null;
                     trackLookupCancellation = null;
-                    showCurrentTrackActions(dialog, content, song);
+                    render.accept(result);
                 });
             } catch (IOException failure) {
                 main.post(() -> {
@@ -2245,10 +2270,84 @@ public final class MainActivity extends Activity {
                     trackLookup = null;
                     trackLookupCancellation = null;
                     status.setText(connectionError(failure));
-                    addTrackAction(content, "Reintentar", () -> loadCurrentTrack(dialog, content, id));
+                    addTrackAction(content, "Reintentar", () -> loadTrackDetails(dialog, content, loading, request, render));
                 });
             }
         });
+    }
+
+    private void showLyrics(LinearLayout content, SongLyrics lyrics) {
+        content.removeAllViews();
+        if (lyrics.lines().isEmpty()) {
+            content.addView(label("Navidrome no tiene letra para esta canción.", 15, MUTED));
+            return;
+        }
+        ListView verses = new ListView(this);
+        lyricsRows = new LyricsRows(lyrics, verses);
+        verses.setAdapter(lyricsRows);
+        if (lyrics.synced()) {
+            Switch follow = new Switch(this);
+            follow.setText("Seguir reproducción");
+            follow.setMinHeight(dp(48));
+            follow.setChecked(true);
+            follow.setOnCheckedChangeListener((control, checked) -> {
+                if (lyricsRows == null) return;
+                lyricsRows.follow = checked;
+                if (checked && controller != null) lyricsRows.sync(controller.getCurrentPosition());
+            });
+            content.addView(follow);
+            verses.setOnItemClickListener((parent, view, position, id) -> {
+                if (controller != null && controller.isCurrentMediaItemSeekable()) {
+                    controller.seekTo(Math.max(0, lyrics.lines().get(position).startMs()));
+                }
+            });
+            if (controller != null) lyricsRows.sync(controller.getCurrentPosition());
+        }
+        int height = Math.min(420, Math.max(130, getResources().getConfiguration().screenHeightDp / 2));
+        content.addView(verses, new LinearLayout.LayoutParams(-1, dp(height)));
+    }
+
+    private final class LyricsRows extends BaseAdapter {
+        private final SongLyrics lyrics;
+        private final ListView verses;
+        private int current = -1;
+        private boolean follow = true;
+
+        LyricsRows(SongLyrics lyrics, ListView verses) {
+            this.lyrics = lyrics;
+            this.verses = verses;
+        }
+
+        void sync(long position) {
+            if (!lyrics.synced()) return;
+            int line = lyrics.currentLine(position);
+            if (line != current) {
+                current = line;
+                notifyDataSetChanged();
+            }
+            int visibleLine = Math.max(0, line);
+            if (follow && (visibleLine < verses.getFirstVisiblePosition() || visibleLine > verses.getLastVisiblePosition())) {
+                verses.setSelectionFromTop(Math.max(0, line - 1), 0);
+            }
+        }
+
+        @Override public int getCount() { return lyrics.lines().size(); }
+        @Override public SongLyrics.Line getItem(int position) { return lyrics.lines().get(position); }
+        @Override public long getItemId(int position) { return position; }
+        @Override public boolean hasStableIds() { return true; }
+        @Override public boolean areAllItemsEnabled() { return lyrics.synced(); }
+        @Override public boolean isEnabled(int position) { return lyrics.synced(); }
+
+        @Override public View getView(int position, View recycled, ViewGroup parent) {
+            TextView line = recycled == null ? label("", 17, TEXT) : (TextView) recycled;
+            line.setPadding(dp(6), dp(10), dp(6), dp(10));
+            line.setMinHeight(dp(48));
+            boolean active = position == current;
+            line.setText(getItem(position).text());
+            line.setTextColor(active ? ACCENT : TEXT);
+            line.setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
+            return line;
+        }
     }
 
     private void showCurrentTrackActions(AlertDialog dialog, LinearLayout content, Navidrome.Item song) {
@@ -2629,6 +2728,7 @@ public final class MainActivity extends Activity {
         updateSleepTimer();
         long duration = controller.getDuration();
         long position = controller.getCurrentPosition();
+        if (lyricsRows != null && trackDialog != null && trackDialog.isShowing()) lyricsRows.sync(position);
         if (!dragging) {
             seek.setProgress(duration > 0 ? (int) (position * 1_000 / duration) : 0);
             showTimes(position, duration);

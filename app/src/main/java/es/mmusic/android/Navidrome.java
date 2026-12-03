@@ -145,6 +145,7 @@ final class Navidrome {
 
     static final class Result {
         Item parent;
+        SongLyrics lyrics = SongLyrics.EMPTY;
         int rankingRows;
         final ArrayList<Item> items = new ArrayList<>();
         final ArrayList<ArtistGroup> artistGroups = new ArrayList<>();
@@ -240,6 +241,10 @@ final class Navidrome {
         Item track = request("getSong", "song", "id", id).parent;
         if (track == null || !id.equals(track.id)) throw new ApiException("Navidrome no devolvió la canción solicitada.");
         return track;
+    }
+
+    SongLyrics lyrics(String id) throws IOException {
+        return request("getLyricsBySongId", "lyricsList", "id", id).lyrics;
     }
 
     List<Item> genres() throws IOException {
@@ -408,6 +413,7 @@ final class Navidrome {
         final Result result = new Result();
         final String section;
         final boolean rankedOnly;
+        final SongLyrics.Xml lyrics;
         final Deque<String> path = new ArrayDeque<>();
         String status = "", error = "";
         String artistGroup;
@@ -418,6 +424,7 @@ final class Navidrome {
         Response(String section, boolean rankedOnly) {
             this.section = section;
             this.rankedOnly = rankedOnly;
+            lyrics = "lyricsList".equals(section) ? new SongLyrics.Xml() : null;
         }
 
         @Override public void startDTD(String name, String publicId, String systemId) throws SAXException {
@@ -430,6 +437,7 @@ final class Navidrome {
                 throw new SAXException(new InterruptedIOException());
             }
             int depth = path.size();
+            if (lyrics != null) lyrics.start(name, depth, path.peek(), a);
             if (depth == 0 && name.equals("subsonic-response")) status = value(a, "status");
             if (depth == 1 && name.equals("error")) {
                 String code = value(a, "code");
@@ -482,10 +490,15 @@ final class Navidrome {
         }
 
         @Override public void characters(char[] chars, int start, int length) {
+            if (lyrics != null) lyrics.characters(chars, start, length, path.size());
             if (genreName != null && path.size() == 3) genreName.append(chars, start, length);
         }
 
         @Override public void endElement(String uri, String name, String qName) {
+            if (lyrics != null) {
+                lyrics.end(name, path.size());
+                if (path.size() == 2 && name.equals(section)) result.lyrics = lyrics.result();
+            }
             if (artistGroup != null && path.size() == 3 && "index".equals(name)) artistGroup = null;
             if (genreName != null && path.size() == 3 && "genre".equals(name)) {
                 String genre = genreName.toString().trim();

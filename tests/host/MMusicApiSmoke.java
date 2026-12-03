@@ -83,6 +83,15 @@ public final class MMusicApiSmoke {
         Navidrome.Item current = api.song("s+3");
         require(current.starred && current.albumId.equals("a0") && current.artistId.equals("ar0"),
                 "current track favorite state and links");
+        SongLyrics timed = api.lyrics("s+3");
+        require(timed.synced() && timed.lines().size() == 2 && timed.lines().get(0).text().equals("Brisa & luz")
+                && timed.currentLine(899) == -1 && timed.currentLine(900) == 0
+                && timed.currentLine(3_900) == 1, "timed verse selection, escaped text and positive offset");
+        SongLyrics plain = api.lyrics("plain");
+        require(!plain.synced() && plain.lines().size() == 2 && plain.lines().get(1).text().equals("Segunda línea"),
+                "plain lyrics keep line order");
+        require(api.lyrics("none").lines().isEmpty(), "empty lyrics response");
+        require(api.lyrics("large").lines().get(0).text().length() == 32_000, "bounded lyric text");
         List<Navidrome.Item> starred = FavoriteItems.update(favorites, current, true);
         require(starred.size() == favorites.size() + 1 && starred.get(0) == current
                 && starred.get(1) == formerFavorite && FavoriteItems.update(starred, current, true) == starred,
@@ -181,6 +190,17 @@ public final class MMusicApiSmoke {
                 require(params.get("id").equals("s+3") || params.get("id").equals("other"), "encoded song ID");
                 yield "<song id='s+3' title='Tema' albumId='a0' artistId='ar0' starred='2026-01-01T00:00:00Z'/>";
             }
+            case "getLyricsBySongId" -> switch (params.get("id")) {
+                case "s+3" -> "<lyricsList><structuredLyrics synced='false'><line>Sin marcas</line></structuredLyrics>"
+                        + "<structuredLyrics synced='true' offset='100'><line start='4000'>Sobre el mar</line>"
+                        + "<line start='1000'>Brisa &amp; luz</line></structuredLyrics></lyricsList>";
+                case "plain" -> "<lyricsList><structuredLyrics synced='false'><line>Primera línea</line>"
+                        + "<line>Segunda línea</line></structuredLyrics></lyricsList>";
+                case "none" -> "<lyricsList/>";
+                case "large" -> "<lyricsList><structuredLyrics><line>" + "x".repeat(34_000)
+                        + "</line></structuredLyrics></lyricsList>";
+                default -> throw new AssertionError("Wrong song ID in lyrics request");
+            };
             case "getGenres" -> "<genres><genre songCount='83' albumCount='12'>Rock &amp; canción</genre>"
                     + "<genre songCount='0'>Vacío</genre></genres>";
             case "getRandomSongs" -> {
