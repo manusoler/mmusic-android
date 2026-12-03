@@ -42,6 +42,8 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.SectionIndexer;
@@ -1766,14 +1768,33 @@ public final class MainActivity extends Activity {
         saver.setText("Ahorrar en redes medidas");
         saver.setMinHeight(dp(48));
         saver.setChecked(dataUsage.enabled());
+        content.addView(saver, new LinearLayout.LayoutParams(-1, -2));
+
+        RadioGroup rates = new RadioGroup(this);
+        rates.setOrientation(RadioGroup.VERTICAL);
+        DataUsage.MeteredQuality selected = dataUsage.meteredQuality();
+        for (DataUsage.MeteredQuality quality : DataUsage.MeteredQuality.values()) {
+            RadioButton option = new RadioButton(this);
+            option.setId(View.generateViewId());
+            int megabytesPerHour = Math.round(quality.kbps * 3_600f / 8_000);
+            option.setText(quality.kbps + " kb/s · aprox. " + megabytesPerHour + " MB/h");
+            option.setMinHeight(dp(48));
+            rates.addView(option, new RadioGroup.LayoutParams(-1, -2));
+            if (quality == selected) rates.check(option.getId());
+            option.setOnClickListener(v -> dataUsage.setMeteredQuality(quality));
+        }
+        rates.setVisibility(saver.isChecked() ? View.VISIBLE : View.GONE);
+        content.addView(rates);
+        content.addView(label("En redes medidas se muestran las portadas guardadas. El límite se solicita "
+                + "al cargar el audio y el ahorro real depende de la transcodificación de Navidrome.", 14, MUTED));
         saver.setOnCheckedChangeListener((button, checked) -> {
             dataUsage.setEnabled(checked);
             updateArtworkPolicy();
+            rates.setVisibility(checked ? View.VISIBLE : View.GONE);
         });
-        content.addView(saver, new LinearLayout.LayoutParams(-1, -2));
-        content.addView(label("En redes medidas se omiten las portadas nuevas y se solicita un máximo de "
-                + "128 kb/s al abrir el audio. El límite depende de la transcodificación de Navidrome.", 14, MUTED));
-        new AlertDialog.Builder(this).setTitle("Ahorro de datos").setView(content)
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        new AlertDialog.Builder(this).setTitle("Ahorro de datos").setView(scroll)
                 .setPositiveButton("Cerrar", null).show();
     }
 

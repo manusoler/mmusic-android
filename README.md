@@ -13,7 +13,7 @@ Cliente de Navidrome para Android 8.0 o posterior. Introduce la URL base del ser
 - Al volver a abrir la app puedes retomar la última cola, con la pista, el punto de escucha y el orden aleatorio y el modo de repetición guardados. La música se reanuda al pulsar Reproducir.
 - Pulsa el título de la canción para ampliar el reproductor. Desde ahí puedes cambiar la posición, activar el modo aleatorio, repetir una canción o toda la cola y abrir la cola con los iconos de la fila inferior. En pantallas estrechas o con letra grande, el reproductor ampliado coloca los controles de transporte debajo del título y la portada. También puedes pausar y saltar canciones desde la notificación de Android y la pantalla de bloqueo. **Temporizador** pausa la reproducción después de 15 a 90 minutos, incluso con la pantalla apagada. En **⋯** puedes marcar la canción actual como favorita o abrir su álbum o artista. Si falla el audio, el minirreproductor muestra el motivo y permite reintentar o seguir con otra pista.
 
-En **Ajustes → Ahorro de datos** puedes limitar las descargas en redes medidas. La app conserva las portadas ya cargadas y solicita a Navidrome un máximo de 128 kb/s al abrir el audio. La velocidad efectiva depende de la transcodificación del servidor. El ajuste viene desactivado.
+En **Ajustes → Ahorro de datos** puedes limitar las descargas en redes medidas. Elige un máximo de 96, 128 o 192 kb/s y consulta la estimación de consumo de audio por hora. La app muestra las portadas ya guardadas. El ajuste viene desactivado y, al activarlo, usa 128 kb/s por defecto. Los cambios se aplican al cargar el audio y el consumo efectivo depende de la transcodificación de Navidrome.
 
 ## Generar la APK
 

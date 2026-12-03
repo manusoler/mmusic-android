@@ -46,7 +46,10 @@ public final class MMusicApiSmoke {
         require(!api.stream("a/b+ c", 0).equals(api.stream("a/b+ c", 0)), "fresh salt");
         require(query(new URL(api.stream("a/b+ c", 0))).get("id").equals("a/b+ c"), "encoded track id");
         require(!query(new URL(api.stream("a/b+ c", 0))).containsKey("maxBitRate"), "automatic bitrate by default");
-        require(query(new URL(api.stream("a/b+ c", 128))).get("maxBitRate").equals("128"), "metered bitrate");
+        for (int rate : new int[]{96, 128, 192}) {
+            require(query(new URL(api.stream("a/b+ c", rate))).get("maxBitRate").equals(Integer.toString(rate)),
+                    "selected bitrate " + rate);
+        }
 
         Navidrome.Result artists = api.artists();
         require(artists.items.get(0).name.equals("Björk & friends"), "artist groups and XML entities");
