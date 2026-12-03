@@ -14,6 +14,7 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -29,6 +30,7 @@ final class AlbumArtwork {
     private record DownloadedCover(Bitmap image, byte[] data) {}
 
     private final Handler main;
+    private final Executor disconnects;
     private final ThreadPoolExecutor io = new ThreadPoolExecutor(
             2, 2, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32));
     private final Set<CoverView> attached = new LinkedHashSet<>();
@@ -44,10 +46,11 @@ final class AlbumArtwork {
     private boolean visible;
     private boolean networkAllowed = true;
 
-    AlbumArtwork(Handler main, Cache images, ArtworkDiskCache disk) {
+    AlbumArtwork(Handler main, Cache images, ArtworkDiskCache disk, Executor disconnects) {
         this.main = main;
         this.images = images;
         this.disk = disk;
+        this.disconnects = disconnects;
         io.allowCoreThreadTimeOut(true);
     }
 
@@ -123,6 +126,7 @@ final class AlbumArtwork {
         request.targets.remove(view);
         if (request.targets.isEmpty()) {
             requests.remove(request.fetch);
+            if (request.cancellation != null) request.cancellation.cancel();
             request.task.cancel(true);
             io.remove(request.task);
         }
@@ -132,14 +136,16 @@ final class AlbumArtwork {
         final Fetch fetch;
         final Set<CoverView> targets = new LinkedHashSet<>();
         final FutureTask<Void> task;
+        final RequestCancellation cancellation;
 
         Request(Fetch fetch, Navidrome account) {
             this.fetch = fetch;
+            cancellation = fetch.network ? new RequestCancellation(disconnects) : null;
             task = new FutureTask<>(() -> {
                 Key key = fetch.image;
                 Bitmap cached = readCachedCover(key);
-                DownloadedCover downloaded = cached == null && fetch.network && !Thread.currentThread().isInterrupted()
-                        ? downloadCover(account, key) : null;
+                DownloadedCover downloaded = cached == null && cancellation != null
+                        ? downloadCover(account, key, cancellation) : null;
                 Bitmap bitmap = downloaded == null ? cached : downloaded.image;
                 main.post(() -> {
                     if (requests.get(fetch) != this) return;
@@ -180,10 +186,10 @@ final class AlbumArtwork {
         }
     }
 
-    private static DownloadedCover downloadCover(Navidrome account, Key key) {
+    private static DownloadedCover downloadCover(Navidrome account, Key key, RequestCancellation cancellation) {
         try {
-            byte[] data = ArtworkDownload.read(account, key.id, key.size);
-            if (Thread.currentThread().isInterrupted()) return null;
+            byte[] data = ArtworkDownload.read(account, key.id, key.size, cancellation);
+            cancellation.check();
             Bitmap bitmap = decode(data, key.size);
             return bitmap == null ? null : new DownloadedCover(bitmap, data);
         } catch (IOException | RuntimeException ignored) {

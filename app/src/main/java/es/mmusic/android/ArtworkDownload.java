@@ -13,13 +13,16 @@ final class ArtworkDownload {
 
     private ArtworkDownload() {}
 
-    static byte[] read(Navidrome account, String id, int size) throws IOException {
+    static byte[] read(Navidrome account, String id, int size, RequestCancellation cancellation) throws IOException {
+        cancellation.check();
         HttpURLConnection connection = Navidrome.connect(account.cover(id, size));
         connection.setConnectTimeout(3_000);
         connection.setReadTimeout(4_000);
         long deadline = System.nanoTime() + DEADLINE_NANOS;
         try {
+            cancellation.attach(connection);
             int status = connection.getResponseCode();
+            cancellation.check();
             if (status != HttpURLConnection.HTTP_OK) throw new IOException("Artwork unavailable");
             long length = connection.getContentLengthLong();
             if (length > MAX_BYTES) throw new IOException("Artwork too large");
@@ -27,16 +30,21 @@ final class ArtworkDownload {
                 ByteArrayOutputStream output = new ByteArrayOutputStream((int) Math.max(4_096, length));
                 byte[] buffer = new byte[8_192];
                 while (true) {
-                    if (Thread.currentThread().isInterrupted() || System.nanoTime() - deadline >= 0) {
+                    cancellation.check();
+                    if (System.nanoTime() - deadline >= 0) {
                         throw new InterruptedIOException();
                     }
                     int read = input.read(buffer);
-                    if (read == -1) return output.toByteArray();
+                    if (read == -1) {
+                        cancellation.check();
+                        return output.toByteArray();
+                    }
                     if (read > MAX_BYTES - output.size()) throw new IOException("Artwork too large");
                     output.write(buffer, 0, read);
                 }
             }
         } finally {
+            cancellation.release(connection);
             connection.disconnect();
         }
     }

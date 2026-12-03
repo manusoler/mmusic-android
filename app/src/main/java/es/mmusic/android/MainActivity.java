@@ -133,6 +133,7 @@ public final class MainActivity extends Activity {
     }
     private record Scroll(int row, int top) {}
     private record ScrollKey(Destination destination, boolean grid) {}
+    private enum LoadMode { FIRST_PAGE, NEXT_PAGE }
 
     private static final class CatalogCache extends LruCache<Destination, Page> {
         CatalogCache() { super(12_000); }
@@ -178,10 +179,11 @@ public final class MainActivity extends Activity {
     private Navidrome api;
     private Destination destination;
     private Future<?> loadTask;
+    private LoadMode pendingLoad;
     private RequestCancellation loadCancellation;
     private int loadGeneration;
-    private boolean started, setup, connecting, expanded, dragging, reloadOnStart, pageLoadFailed;
-    private boolean gridAlbums, nearListEnd, searchScheduled, firstContentReported;
+    private boolean started, setup, connecting, expanded, dragging, pageLoadFailed;
+    private boolean gridAlbums, nearListEnd, firstContentReported;
     private String trackFilterQuery = "";
     private EditText searchInput;
     private LinearLayout searchFilters, searchBody;
@@ -248,7 +250,7 @@ public final class MainActivity extends Activity {
                         new ArtworkDiskCache(getCacheDir().toPath().resolve("artwork")), new ConnectionStore(this));
         pages = memory.pages;
         positions = memory.positions;
-        artwork = new AlbumArtwork(main, memory.covers, memory.diskCovers);
+        artwork = new AlbumArtwork(main, memory.covers, memory.diskCovers, disconnects);
         Path localFiles = getNoBackupFilesDir().toPath();
         albumPreview = new AlbumPreviewStore(localFiles);
         listeningHistory = new ListeningHistory(localFiles);
@@ -379,10 +381,12 @@ public final class MainActivity extends Activity {
         updateArtworkPolicy();
         artwork.setVisible(true);
         restorePlayerIfNeeded();
-        if (reloadOnStart) {
-            reloadOnStart = false;
-            showLoading();
-            load(false);
+        if (pendingLoad != null) {
+            LoadMode mode = pendingLoad;
+            if (mode == LoadMode.FIRST_PAGE && rows == null) showLoading();
+            load(mode);
+            if (mode == LoadMode.NEXT_PAGE) updateMore();
+            else if (page != null && page.saved && rows != null) updatePreviewNotice();
         }
     }
 
@@ -392,11 +396,12 @@ public final class MainActivity extends Activity {
         updateArtworkPolicy();
         if (queueDialog != null) queueDialog.dismiss();
         if (trackDialog != null) trackDialog.dismiss();
+        cancelTrackLookup();
         main.removeCallbacks(progress);
-        if (!setup && (destination.section == Section.RANK && loadTask != null
-                || destination.section == Section.SEARCH && page == null && (searchScheduled || loadTask != null))) {
+        if (pendingLoad != null) {
+            LoadMode mode = pendingLoad;
             cancelLoad();
-            reloadOnStart = true;
+            pendingLoad = mode;
         }
         cancelQueuePreparation();
         pendingPlayback = null;
@@ -427,8 +432,8 @@ public final class MainActivity extends Activity {
         catalog.shutdownNow();
         cancelQueuePreparation();
         playlistPreparation.shutdownNow();
-        disconnects.shutdown();
         artwork.close(isChangingConfigurations());
+        disconnects.shutdown();
         changes.shutdown();
         main.removeCallbacksAndMessages(null);
         super.onDestroy();
@@ -576,7 +581,6 @@ public final class MainActivity extends Activity {
         rememberScroll();
         if (destination != null && !target.equals(destination)) trackFilterQuery = "";
         cancelLoad();
-        reloadOnStart = false;
         pageLoadFailed = false;
         searchBody = null;
         setup = false;
@@ -589,7 +593,7 @@ public final class MainActivity extends Activity {
         } else {
             page = null;
             showLoading();
-            load(false);
+            load(LoadMode.FIRST_PAGE);
         }
     }
 
@@ -619,7 +623,7 @@ public final class MainActivity extends Activity {
 
     private void cancelLoad() {
         main.removeCallbacks(delayedSearch);
-        searchScheduled = false;
+        pendingLoad = null;
         ++loadGeneration;
         if (loadCancellation != null) {
             loadCancellation.cancel();
@@ -632,8 +636,11 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void load(boolean append) {
+    private void load(LoadMode mode) {
         cancelLoad();
+        pendingLoad = mode;
+        if (!started) return;
+        boolean append = mode == LoadMode.NEXT_PAGE;
         int generation = loadGeneration;
         Destination target = destination;
         loadCancellation = new RequestCancellation(disconnects);
@@ -650,6 +657,7 @@ public final class MainActivity extends Activity {
                     if (loadGeneration != generation || isDestroyed()) return;
                     loadTask = null;
                     loadCancellation = null;
+                    pendingLoad = null;
                     Page loaded = applyCatalogPage(target, result, append);
                     if (target.section != Section.HISTORY && target.section != Section.PLAYLIST_PICKER) {
                         pages.put(target, loaded);
@@ -677,6 +685,7 @@ public final class MainActivity extends Activity {
                     if (loadGeneration != generation || isDestroyed()) return;
                     loadTask = null;
                     loadCancellation = null;
+                    pendingLoad = null;
                     if (append) {
                         pageLoadFailed = true;
                         updateMore();
@@ -688,7 +697,7 @@ public final class MainActivity extends Activity {
                         prepareResults();
                         message(message, false, () -> {
                             showLoading();
-                            load(false);
+                            load(LoadMode.FIRST_PAGE);
                         });
                     }
                 });
@@ -790,7 +799,7 @@ public final class MainActivity extends Activity {
         if (data.saved) {
             previewNotice = button("Catálogo guardado", false, () -> {
                 if (loadTask != null) return;
-                load(false);
+                load(LoadMode.FIRST_PAGE);
                 updatePreviewNotice();
             });
             LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(44));
@@ -1064,9 +1073,9 @@ public final class MainActivity extends Activity {
     }
 
     private void loadMore() {
-        if (!page.more || loadTask != null) return;
+        if (!started || !page.more || pendingLoad != null) return;
         pageLoadFailed = false;
-        load(true);
+        load(LoadMode.NEXT_PAGE);
         updateMore();
     }
 
@@ -1145,7 +1154,7 @@ public final class MainActivity extends Activity {
                     pages.remove(new Destination(Section.FAVORITES, "", Section.FAVORITES.label));
                     if (!setup && destination.section == Section.FAVORITES) {
                         showLoading();
-                        load(false);
+                        load(LoadMode.FIRST_PAGE);
                         return;
                     }
                 }
@@ -1681,7 +1690,7 @@ public final class MainActivity extends Activity {
                 runSearch();
             } else {
                 prepareResults();
-                searchScheduled = true;
+                pendingLoad = LoadMode.FIRST_PAGE;
                 main.postDelayed(delayedSearch, SEARCH_DELAY_MS);
             }
         }
@@ -1690,7 +1699,7 @@ public final class MainActivity extends Activity {
     private void runSearch() {
         if (!started || setup || destination.section != Section.SEARCH || destination.id.isEmpty()) return;
         showLoading();
-        load(false);
+        load(LoadMode.FIRST_PAGE);
     }
 
     private void showSettings() {
