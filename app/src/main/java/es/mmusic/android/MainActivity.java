@@ -619,7 +619,8 @@ public final class MainActivity extends Activity {
                 ? Navidrome.AlbumOrder.read(target.id) : null;
         loadTask = catalog.submit(() -> {
             try {
-                if (previewOrder != null) displayAlbumPreview(account.identity, previewOrder, generation);
+                AlbumPreviewStore.Snapshot preview = previewOrder == null ? null
+                        : displayAlbumPreview(account.identity, previewOrder, generation);
                 Page result = fetch(account, target, offset);
                 main.post(() -> {
                     if (loadGeneration != generation || isDestroyed()) return;
@@ -640,7 +641,7 @@ public final class MainActivity extends Activity {
                 });
                 if (previewOrder != null && !Thread.currentThread().isInterrupted()) {
                     try {
-                        albumPreview.save(account.identity, previewOrder, System.currentTimeMillis(), result.items);
+                        albumPreview.save(account.identity, previewOrder, System.currentTimeMillis(), result.items, preview);
                     } catch (IOException ignored) {
                         // The current catalogue is already available in memory.
                     }
@@ -671,18 +672,19 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void displayAlbumPreview(String account, Navidrome.AlbumOrder order, int generation) {
+    private AlbumPreviewStore.Snapshot displayAlbumPreview(String account, Navidrome.AlbumOrder order, int generation) {
         try {
-            List<Navidrome.Item> items = albumPreview.load(account, order, System.currentTimeMillis());
-            if (!items.isEmpty()) {
+            AlbumPreviewStore.Snapshot preview = albumPreview.load(account, order, System.currentTimeMillis());
+            if (preview != null && !preview.albums().isEmpty()) {
                 main.post(() -> {
                     if (loadGeneration == generation && !isDestroyed() && page == null) {
-                        showPage(new Page(null, items, false, 0, true, ArtistIndex.EMPTY));
+                        showPage(new Page(null, preview.albums(), false, 0, true, ArtistIndex.EMPTY));
                     }
                 });
             }
+            return preview;
         } catch (IOException ignored) {
-            // A damaged or inaccessible preview falls back to the server.
+            return null;
         }
     }
 
