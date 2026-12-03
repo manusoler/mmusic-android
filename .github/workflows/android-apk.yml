@@ -1,0 +1,36 @@
+name: APK de prueba de MMusic
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Ejecutar pruebas y compilar
+        env:
+          APK_PATH: app/build/outputs/apk/debug/app-debug.apk
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          ./tests/check-core.sh
+          ./gradlew --no-daemon :app:assembleDebug
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$APK_PATH"
+          cp "$APK_PATH" MMusic-debug.apk
+
+      - name: Guardar APK instalable
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: MMusic-debug.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 14

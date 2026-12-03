@@ -24,6 +24,8 @@ Instala JDK 17 o 21 y el SDK de Android con la plataforma 35 y Build Tools 35.0.
 
 En Windows usa `gradlew.bat :app:assembleDebug`. La primera compilación descarga Gradle y las dependencias. La APK de prueba firmada queda en `app/build/outputs/apk/debug/app-debug.apk` y se puede instalar directamente o mediante `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 
+Si el proyecto está alojado en GitHub, el flujo manual **APK de prueba de MMusic** ejecuta las pruebas, compila, comprueba la firma y deja `MMusic-debug.apk` en la ejecución de Actions durante 14 días. Las APK generadas en ejecuciones distintas pueden llevar firmas de depuración distintas, por lo que Android puede rechazar instalarlas como actualización de la versión anterior.
+
 Para distribuir una versión optimizada, genera una APK de tipo `release` y fírmala con tu propia clave. Esta variante activa la reducción de código y recursos.
 
 ## Comprobaciones sin Android
