@@ -28,6 +28,7 @@ import android.util.LruCache;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
@@ -153,7 +154,7 @@ public final class MainActivity extends Activity {
     private RequestCancellation loadCancellation;
     private int loadGeneration;
     private boolean started, setup, connecting, expanded, dragging, reloadOnStart, pageLoadFailed;
-    private boolean gridAlbums, nearListEnd, searchScheduled;
+    private boolean gridAlbums, nearListEnd, searchScheduled, firstContentReported;
     private EditText searchInput;
     private LinearLayout searchFilters, searchBody;
     private final Runnable delayedSearch = this::runSearch;
@@ -643,6 +644,7 @@ public final class MainActivity extends Activity {
                 default -> "Aquí todavía no hay música.";
             };
             message(empty, false, null);
+            reportFirstContent();
             return;
         }
 
@@ -675,6 +677,28 @@ public final class MainActivity extends Activity {
         }
         rootBody.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         if (destination.section == Section.ALBUMS || data.more) addPagination();
+        reportFirstContent();
+    }
+
+    private void reportFirstContent() {
+        if (firstContentReported) return;
+        View content = root;
+        content.getViewTreeObserver().addOnDrawListener(new ViewTreeObserver.OnDrawListener() {
+            private boolean posted;
+
+            @Override public void onDraw() {
+                if (posted) return;
+                posted = true;
+                ViewTreeObserver drawn = content.getViewTreeObserver();
+                main.post(() -> {
+                    if (drawn.isAlive()) drawn.removeOnDrawListener(this);
+                    if (content == root && content.isShown() && !firstContentReported && !isDestroyed()) {
+                        firstContentReported = true;
+                        reportFullyDrawn();
+                    }
+                });
+            }
+        });
     }
 
     private ListView makeCatalogList() {
@@ -1244,6 +1268,7 @@ public final class MainActivity extends Activity {
                 if (!connecting) navigate(destination, true);
             }), cancel);
         }
+        if (!connecting) reportFirstContent();
     }
 
     private EditText addField(LinearLayout form, String name, String hint, int inputType, String value) {

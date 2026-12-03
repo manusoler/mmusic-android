@@ -28,6 +28,10 @@ Para distribuir una versión optimizada, genera una APK de tipo `release` y fír
 
 Ejecuta `./tests/check-core.sh` con un JDK 17 o posterior. Las pruebas usan respuestas HTTP simuladas y comprueban la autenticación, las consultas a Navidrome, la paginación, los límites de descarga de portadas y el guardado y orden de la cola. La interfaz, Media3 y el consumo en un dispositivo se comprueban al ejecutar la APK.
 
+## Medir en Android
+
+Con MMusic instalado en un dispositivo conectado por USB, ejecuta `./tests/check-android.sh 3`. La prueba detiene MMusic entre muestras y corta cualquier reproducción activa. Informa del tiempo de arranque de Android, del momento en que el catálogo o el formulario de conexión ya está visible y de la memoria del proceso tras el último arranque. Las portadas pueden terminar de cargar después. Para comparar cambios, usa el mismo dispositivo, la misma cuenta y la misma red.
+
 ## Rendimiento
 
 La interfaz usa vistas nativas recicladas. El catálogo carga álbumes de 60 en 60, solicita la página siguiente cerca del final de la lista y limita el tamaño de la caché de navegación. Las páginas nuevas amplían la lista existente y descartan identificadores de álbum o pista repetidos. Si falla la red, el botón de reintento permite continuar desde la página actual. La clasificación consulta por páginas los contadores de reproducción al abrir **Más oídas** y conserva solo la página activa y las primeras 50 canciones durante el cálculo. La consulta se cancela al salir de la vista. Las portadas aparecen en los álbumes visibles y se solicitan al tamaño requerido por la interfaz. Se descargan como máximo dos a la vez, con un límite de 512 KiB por respuesta y una caché de imágenes de 4 MiB. Si sales de la pantalla, se cancelan las solicitudes de sus portadas.
