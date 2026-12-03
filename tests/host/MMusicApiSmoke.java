@@ -83,15 +83,22 @@ public final class MMusicApiSmoke {
         Navidrome.Item current = api.song("s+3");
         require(current.starred && current.albumId.equals("a0") && current.artistId.equals("ar0"),
                 "current track favorite state and links");
-        List<Navidrome.Item> starred = FavoriteTracks.update(favorites, current, true);
+        List<Navidrome.Item> starred = FavoriteItems.update(favorites, current, true);
         require(starred.size() == favorites.size() + 1 && starred.get(0) == current
-                && starred.get(1) == formerFavorite && FavoriteTracks.update(starred, current, true) == starred,
+                && starred.get(1) == formerFavorite && FavoriteItems.update(starred, current, true) == starred,
                 "local favorites addition keeps order and ignores duplicates");
-        List<Navidrome.Item> unstarred = FavoriteTracks.update(starred, formerFavorite, false);
+        List<Navidrome.Item> unstarred = FavoriteItems.update(starred, formerFavorite, false);
         require(unstarred.size() == starred.size() - 1 && unstarred.get(0) == current
                 && unstarred.get(1).kind == Navidrome.Kind.ALBUM && unstarred.get(1).id.equals(formerFavorite.id)
-                && FavoriteTracks.update(unstarred, formerFavorite, false) == unstarred,
+                && FavoriteItems.update(unstarred, formerFavorite, false) == unstarred,
                 "local favorites removal matches track ids only");
+        Navidrome.Item favoriteAlbum = favorites.get(1);
+        Navidrome.Item favoriteArtist = favorites.get(2);
+        require(favoriteAlbum.starred && favoriteArtist.starred && favoriteArtist.kind == Navidrome.Kind.ARTIST,
+                "starred albums and artists are parsed");
+        require(FavoriteItems.update(favorites, favoriteAlbum, false).equals(List.of(formerFavorite, favoriteArtist))
+                && FavoriteItems.update(favorites, favoriteArtist, false).equals(List.of(formerFavorite, favoriteAlbum)),
+                "removing an album or artist leaves other kinds with the same ID");
         try {
             api.song("other");
             throw new AssertionError("incorrect song returned");
@@ -120,8 +127,11 @@ public final class MMusicApiSmoke {
         require(OFFSETS.equals(List.of(0, 100, 200, 300, 360)), "ranking respects server page cap");
         require(ranked.size() == 50 && ranked.get(0).id.equals("359")
                 && ranked.get(49).id.equals("310"), "rank matches full paginated catalog");
-        api.star("song", true);
-        api.star("song", false);
+        for (boolean enabled : new boolean[]{true, false}) {
+            api.star(Navidrome.Kind.SONG, "song", enabled);
+            api.star(Navidrome.Kind.ALBUM, "album+é", enabled);
+            api.star(Navidrome.Kind.ARTIST, "artist /", enabled);
+        }
         api.scrobble("song", 1234567);
         require(METHODS.containsAll(List.of("star", "unstar", "scrobble")), "writes use Navidrome endpoints");
 
@@ -145,7 +155,14 @@ public final class MMusicApiSmoke {
             throw new AssertionError(e);
         }
         String body = switch (method) {
-            case "ping", "star", "unstar" -> "";
+            case "ping" -> "";
+            case "star", "unstar" -> {
+                List<String> identifiers = List.of("id", "albumId", "artistId");
+                require(identifiers.stream().filter(params::containsKey).count() == 1, "one favorite target");
+                require("song".equals(params.get("id")) || "album+é".equals(params.get("albumId"))
+                        || "artist /".equals(params.get("artistId")), "favorite target field and encoding");
+                yield "";
+            }
             case "scrobble" -> {
                 require(params.get("time").equals("1234567") && params.get("submission").equals("true"), "scrobble params");
                 yield "";
@@ -194,7 +211,8 @@ public final class MMusicApiSmoke {
                         + "<entry id='b' title='Segunda' track='2'/></playlist>";
             }
             case "getStarred2" -> "<starred2><song id='song' starred='2026-01-01T00:00:00Z'/>"
-                    + "<album id='song' name='Album'/></starred2>";
+                    + "<album id='song' name='Album' starred='2026-01-01T00:00:00Z'/>"
+                    + "<artist id='song' name='Artista' starred='2026-01-01T00:00:00Z'/></starred2>";
             case "search3" -> search(params);
             default -> throw new AssertionError(method);
         };

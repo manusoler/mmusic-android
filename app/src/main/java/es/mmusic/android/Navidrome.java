@@ -289,8 +289,14 @@ final class Navidrome {
         return ranked;
     }
 
-    void star(String id, boolean enabled) throws IOException {
-        request(enabled ? "star" : "unstar", "", "id", id);
+    void star(Kind kind, String id, boolean enabled) throws IOException {
+        String parameter = switch (kind) {
+            case SONG -> "id";
+            case ALBUM -> "albumId";
+            case ARTIST -> "artistId";
+            default -> throw new IllegalArgumentException("Invalid favorite type");
+        };
+        request(enabled ? "star" : "unstar", "", parameter, id);
     }
 
     void scrobble(String id, long time) throws IOException {

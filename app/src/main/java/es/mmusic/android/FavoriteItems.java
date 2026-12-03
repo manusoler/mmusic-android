@@ -3,13 +3,13 @@ package es.mmusic.android;
 import java.util.ArrayList;
 import java.util.List;
 
-final class FavoriteTracks {
-    private FavoriteTracks() {}
+final class FavoriteItems {
+    private FavoriteItems() {}
 
-    static List<Navidrome.Item> update(List<Navidrome.Item> items, Navidrome.Item song, boolean starred) {
+    static List<Navidrome.Item> update(List<Navidrome.Item> items, Navidrome.Item changed, boolean starred) {
         boolean listed = false;
         for (Navidrome.Item item : items) {
-            if (isSong(item, song.id)) {
+            if (matches(item, changed)) {
                 listed = true;
                 break;
             }
@@ -18,17 +18,17 @@ final class FavoriteTracks {
 
         ArrayList<Navidrome.Item> updated = new ArrayList<>(items.size() + (starred ? 1 : -1));
         if (starred) {
-            updated.add(song);
+            updated.add(changed);
             updated.addAll(items);
         } else {
             for (Navidrome.Item item : items) {
-                if (!isSong(item, song.id)) updated.add(item);
+                if (!matches(item, changed)) updated.add(item);
             }
         }
         return updated;
     }
 
-    private static boolean isSong(Navidrome.Item item, String id) {
-        return item.kind == Navidrome.Kind.SONG && item.id.equals(id);
+    static boolean matches(Navidrome.Item item, Navidrome.Item changed) {
+        return item.kind == changed.kind && item.id.equals(changed.id);
     }
 }

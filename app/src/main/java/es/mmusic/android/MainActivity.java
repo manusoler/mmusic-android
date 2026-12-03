@@ -125,6 +125,21 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private enum FavoriteTab {
+        SONGS(Navidrome.Kind.SONG, "Canciones", "Pulsa el corazón de una canción para añadirla a tus favoritas."),
+        ALBUMS(Navidrome.Kind.ALBUM, "Álbumes", "Pulsa el corazón en la ficha de un álbum para guardarlo aquí."),
+        ARTISTS(Navidrome.Kind.ARTIST, "Artistas", "Pulsa el corazón en la ficha de un artista para guardarlo aquí.");
+
+        final Navidrome.Kind kind;
+        final String label, emptyMessage;
+
+        FavoriteTab(Navidrome.Kind kind, String label, String emptyMessage) {
+            this.kind = kind;
+            this.label = label;
+            this.emptyMessage = emptyMessage;
+        }
+    }
+
     private record Destination(Section section, String id, String label, SearchFilter filter) {
         Destination(Section section, String id, String label) {
             this(section, id, label, SearchFilter.ALL);
@@ -138,7 +153,8 @@ public final class MainActivity extends Activity {
         }
     }
     private record Scroll(int row, int top) {}
-    private record ScrollKey(Destination destination, boolean grid) {}
+    private record ScrollKey(Destination destination, boolean grid, FavoriteTab favoriteTab) {}
+    private record FavoriteKey(Navidrome.Kind kind, String id) {}
     private enum LoadMode { FIRST_PAGE, NEXT_PAGE }
 
     private static final class CatalogCache extends LruCache<Destination, Page> {
@@ -165,10 +181,11 @@ public final class MainActivity extends Activity {
     private TextView previewNotice, newPlaylistButton;
     private TextView rankStatus;
     private ImageButton refreshTrackListButton;
+    private ImageButton detailFavorite;
     private CatalogCache pages;
     private LruCache<ScrollKey, Scroll> positions;
     private final ArrayDeque<Destination> history = new ArrayDeque<>();
-    private final java.util.HashSet<String> changingFavorites = new java.util.HashSet<>();
+    private final java.util.HashSet<FavoriteKey> changingFavorites = new java.util.HashSet<>();
     private final java.util.HashSet<String> savingPlaylistSongs = new java.util.HashSet<>();
     private ConnectionStore store;
     private SharedPreferences libraryPreferences;
@@ -192,6 +209,7 @@ public final class MainActivity extends Activity {
     private int loadGeneration;
     private boolean started, setup, connecting, expanded, dragging, pageLoadFailed;
     private boolean gridAlbums, nearListEnd, firstContentReported;
+    private FavoriteTab favoriteTab = FavoriteTab.SONGS;
     private String trackFilterQuery = "";
     private EditText searchInput;
     private LinearLayout searchFilters, searchBody;
@@ -313,6 +331,7 @@ public final class MainActivity extends Activity {
         state.putBoolean("playerExpanded", expanded);
         state.putBoolean("serverForm", setup);
         state.putString("trackFilter", trackFilterQuery);
+        state.putString("favoriteTab", favoriteTab.name());
         if (destination.section == Section.SEARCH && searchInput != null) {
             state.putInt("queryStart", searchInput.getSelectionStart());
             state.putInt("queryEnd", searchInput.getSelectionEnd());
@@ -329,7 +348,7 @@ public final class MainActivity extends Activity {
         entry.putString("id", value.id);
         entry.putString("label", value.label);
         entry.putString("filter", value.filter.name());
-        Scroll scroll = positions.get(new ScrollKey(value, value.section == Section.ALBUMS && gridAlbums));
+        Scroll scroll = positions.get(scrollKey(value));
         if (scroll != null) {
             entry.putInt("row", scroll.row);
             entry.putInt("top", scroll.top);
@@ -339,6 +358,10 @@ public final class MainActivity extends Activity {
 
     private boolean restoreNavigation(Bundle state) {
         if (state == null || !api.identity.equals(state.getString("account"))) return false;
+        String savedTab = state.getString("favoriteTab", FavoriteTab.SONGS.name());
+        for (FavoriteTab tab : FavoriteTab.values()) {
+            if (tab.name().equals(savedTab)) favoriteTab = tab;
+        }
         Destination target = readNavigationEntry(state.getBundle("destination"));
         if (target == null) return false;
         ArrayList<Bundle> back = state.getParcelableArrayList("back");
@@ -375,8 +398,7 @@ public final class MainActivity extends Activity {
             Destination restored = section == Section.ALBUMS ? albumDestination(Navidrome.AlbumOrder.read(id))
                     : new Destination(section, id, entry.getString("label", section.label), filter);
             if (entry.containsKey("row")) {
-                positions.put(new ScrollKey(restored, section == Section.ALBUMS && gridAlbums),
-                        new Scroll(entry.getInt("row"), entry.getInt("top")));
+                positions.put(scrollKey(restored), new Scroll(entry.getInt("row"), entry.getInt("top")));
             }
             return restored;
         } catch (IllegalArgumentException ignored) {
@@ -651,7 +673,12 @@ public final class MainActivity extends Activity {
     }
 
     private ScrollKey scrollKey() {
-        return new ScrollKey(destination, showsAlbumGrid());
+        return scrollKey(destination);
+    }
+
+    private ScrollKey scrollKey(Destination target) {
+        return new ScrollKey(target, target.section == Section.ALBUMS && gridAlbums,
+                target.section == Section.FAVORITES ? favoriteTab : null);
     }
 
     private void changeAlbumLayout() {
@@ -859,14 +886,21 @@ public final class MainActivity extends Activity {
         }
         if (refreshableTrackList(destination.section)) updateTrackListRefresh();
         if (data.parent != null) addDetail(data.parent);
+        boolean favorites = destination.section == Section.FAVORITES;
+        List<Navidrome.Item> listed = data.items;
+        if (favorites) {
+            addFavoriteTabs();
+            listed = itemsOfKind(data.items, favoriteTab.kind);
+        }
         List<Navidrome.Item> playable = switch (destination.section) {
-            case ALBUM, FAVORITES, RANK, HISTORY, SEARCH, PLAYLIST, DISCOVERY -> songs(data.items);
+            case FAVORITES -> favoriteTab == FavoriteTab.SONGS ? listed : Collections.emptyList();
+            case ALBUM, RANK, HISTORY, SEARCH, PLAYLIST, DISCOVERY -> songs(data.items);
             default -> Collections.emptyList();
         };
         boolean filterable = !playable.isEmpty() && (destination.section == Section.PLAYLIST
                 || destination.section == Section.FAVORITES);
         boolean albumTracks = destination.section == Section.ALBUM;
-        List<Navidrome.Item> visibleItems = filterable || albumTracks ? playable : data.items;
+        List<Navidrome.Item> visibleItems = filterable || albumTracks ? playable : listed;
         TextView playButton = null;
         TextView shuffleButton = null;
         if (!playable.isEmpty() && (destination.section == Section.ALBUM
@@ -896,7 +930,7 @@ public final class MainActivity extends Activity {
                     case RECENT, FREQUENT -> "Todavía no hay álbumes en tu historial de Navidrome.";
                     default -> "Aquí todavía no hay álbumes.";
                 };
-                case FAVORITES -> "Pulsa el corazón de una canción para añadirla a tus favoritas.";
+                case FAVORITES -> favoriteTab.emptyMessage;
                 case ALBUM -> "Este álbum no contiene canciones.";
                 case RANK -> "El servidor todavía no registra reproducciones de canciones.";
                 case HISTORY -> "Cuando escuches una canción, aparecerá aquí.";
@@ -1189,6 +1223,11 @@ public final class MainActivity extends Activity {
         };
         text.addView(label(info, 14, MUTED));
         metadata.addView(text, params);
+        if (item.kind == Navidrome.Kind.ARTIST || item.kind == Navidrome.Kind.ALBUM) {
+            detailFavorite = iconButton(R.drawable.ic_favorites, "Añadir a favoritas", () -> changeFavorite(item));
+            bindFavorite(detailFavorite, item);
+            metadata.addView(detailFavorite, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        }
         rootBody.addView(metadata);
     }
 
@@ -1197,41 +1236,54 @@ public final class MainActivity extends Activity {
     }
 
     private void changeFavorite(Navidrome.Item item) {
-        if (!changingFavorites.add(item.id)) return;
+        FavoriteKey key = new FavoriteKey(item.kind, item.id);
+        if (!changingFavorites.add(key)) return;
         Navidrome account = api;
         boolean enable = !item.starred;
-        if (rows != null) rows.notifyDataSetChanged();
+        redrawFavorites();
         changes.execute(() -> {
             String problem = null;
             try {
-                account.star(item.id, enable);
+                account.star(item.kind, item.id, enable);
             } catch (Exception e) {
                 problem = connectionError(e);
             }
             String failure = problem;
             main.post(() -> {
                 if (isDestroyed() || account != api) return;
-                changingFavorites.remove(item.id);
+                changingFavorites.remove(key);
                 if (failure != null) {
                     toast(failure);
                 } else {
                     item.starred = enable;
-                    if (page != null) reflectFavorite(page, item.id, enable);
+                    if (page != null) reflectFavorite(page, item, enable);
                     for (Page cached : pages.snapshot().values()) {
-                        if (cached != page) reflectFavorite(cached, item.id, enable);
+                        if (cached != page) reflectFavorite(cached, item, enable);
                     }
                     updateFavoritePage(item, enable);
                 }
-                if (rows != null) rows.notifyDataSetChanged();
+                redrawFavorites();
             });
         });
+    }
+
+    private void redrawFavorites() {
+        if (rows != null) rows.notifyDataSetChanged();
+        if (detailFavorite != null && page != null && page.parent != null) bindFavorite(detailFavorite, page.parent);
+    }
+
+    private void bindFavorite(ImageButton button, Navidrome.Item item) {
+        updateIcon(button, item.starred ? R.drawable.ic_favorite_filled : R.drawable.ic_favorites,
+                item.starred ? "Quitar de favoritas" : "Añadir a favoritas");
+        button.setImageTintList(item.starred ? ACTIVE_FAVORITE_TINT : FAVORITE_TINT);
+        button.setEnabled(!changingFavorites.contains(new FavoriteKey(item.kind, item.id)));
     }
 
     private void updateFavoritePage(Navidrome.Item item, boolean enabled) {
         boolean visible = !setup && destination.section == Section.FAVORITES;
         Page favorites = visible ? page : pages.get(FAVORITES_PAGE);
         if (favorites != null) {
-            List<Navidrome.Item> updated = FavoriteTracks.update(favorites.items, item, enabled);
+            List<Navidrome.Item> updated = FavoriteItems.update(favorites.items, item, enabled);
             if (updated != favorites.items) {
                 Page adjusted = new Page(favorites.parent, updated, false, favorites.loadedAt);
                 pages.put(FAVORITES_PAGE, adjusted);
@@ -1245,16 +1297,21 @@ public final class MainActivity extends Activity {
         if (visible && pendingLoad != null) load(LoadMode.FIRST_PAGE);
     }
 
-    private static void reflectFavorite(Page target, String id, boolean enabled) {
-        for (Navidrome.Item track : target.items) {
-            if (track.kind == Navidrome.Kind.SONG && track.id.equals(id)) track.starred = enabled;
+    private static void reflectFavorite(Page target, Navidrome.Item changed, boolean enabled) {
+        if (target.parent != null && FavoriteItems.matches(target.parent, changed)) target.parent.starred = enabled;
+        for (Navidrome.Item item : target.items) {
+            if (FavoriteItems.matches(item, changed)) item.starred = enabled;
         }
     }
 
     private static List<Navidrome.Item> songs(List<Navidrome.Item> items) {
-        ArrayList<Navidrome.Item> tracks = new ArrayList<>();
-        for (Navidrome.Item item : items) if (item.kind == Navidrome.Kind.SONG) tracks.add(item);
-        return tracks;
+        return itemsOfKind(items, Navidrome.Kind.SONG);
+    }
+
+    private static List<Navidrome.Item> itemsOfKind(List<Navidrome.Item> items, Navidrome.Kind kind) {
+        ArrayList<Navidrome.Item> selected = new ArrayList<>();
+        for (Navidrome.Item item : items) if (item.kind == kind) selected.add(item);
+        return selected;
     }
 
     private void showTrackOptions(Navidrome.Item item) {
@@ -1462,6 +1519,7 @@ public final class MainActivity extends Activity {
         rows = null;
         rankStatus = null;
         refreshTrackListButton = null;
+        detailFavorite = null;
         newPlaylistButton = null;
         searchBody = null;
         searchInput = null;
@@ -1601,6 +1659,27 @@ public final class MainActivity extends Activity {
             if (!recent) select(Section.HISTORY);
             else refreshCurrentPage();
         }), placement);
+        rootBody.addView(filters);
+    }
+
+    private void addFavoriteTabs() {
+        LinearLayout filters = line();
+        for (FavoriteTab tab : FavoriteTab.values()) {
+            boolean selected = tab == favoriteTab;
+            TextView control = button(tab.label, selected, () -> {
+                if (tab == favoriteTab) return;
+                rememberScroll();
+                favoriteTab = tab;
+                trackFilterQuery = "";
+                showPage(page);
+            });
+            control.setSelected(selected);
+            control.setPadding(dp(3), 0, dp(3), 0);
+            control.setMinHeight(dp(48));
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, -2, 1);
+            if (filters.getChildCount() != 0) placement.leftMargin = dp(4);
+            filters.addView(control, placement);
+        }
         rootBody.addView(filters);
     }
 
@@ -1981,6 +2060,7 @@ public final class MainActivity extends Activity {
                 positions.evictAll();
                 artwork.clear();
                 changingFavorites.clear();
+                favoriteTab = FavoriteTab.SONGS;
                 savingPlaylistSongs.clear();
                 select(Section.ALBUMS);
                 restorePlayerIfNeeded();
@@ -2174,7 +2254,7 @@ public final class MainActivity extends Activity {
     private void showCurrentTrackActions(AlertDialog dialog, LinearLayout content, Navidrome.Item song) {
         content.removeAllViews();
         addTrackAction(content, song.starred ? "Quitar de favoritas" : "Añadir a favoritas", () -> {
-            if (changingFavorites.contains(song.id)) {
+            if (changingFavorites.contains(new FavoriteKey(song.kind, song.id))) {
                 toast("Actualizando esta canción…");
                 return;
             }
@@ -2754,11 +2834,6 @@ public final class MainActivity extends Activity {
                 }
                 caption.setText(description);
                 trailing.setText(data.seconds > 0 ? formatTime(data.seconds) : "");
-                updateIcon(favorite, data.starred ? R.drawable.ic_favorite_filled : R.drawable.ic_favorites,
-                        data.starred ? "Quitar de favoritas" : "Añadir a favoritas");
-                favorite.setImageTintList(data.starred ? ACTIVE_FAVORITE_TINT : FAVORITE_TINT);
-                favorite.setEnabled(!changingFavorites.contains(data.id));
-                favorite.setVisibility(destination.section == Section.HISTORY ? View.GONE : View.VISIBLE);
             } else {
                 boolean artist = data.kind == Navidrome.Kind.ARTIST;
                 tag.setText(artist ? (indexedArtist ? group : "♬") : playlist ? "≡"
@@ -2771,8 +2846,11 @@ public final class MainActivity extends Activity {
                 };
                 caption.setText(description);
                 trailing.setText("›  ");
-                favorite.setVisibility(View.GONE);
             }
+            boolean showFavorite = song && destination.section != Section.HISTORY
+                    || destination.section == Section.FAVORITES;
+            favorite.setVisibility(showFavorite ? View.VISIBLE : View.GONE);
+            if (showFavorite) bindFavorite(favorite, data);
             caption.setVisibility(caption.length() == 0 ? View.GONE : View.VISIBLE);
         }
     }
