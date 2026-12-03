@@ -88,7 +88,8 @@ public final class MainActivity extends Activity {
 
     private enum Section {
         ALBUMS("Álbumes"), ARTISTS("Artistas"), FAVORITES("Favoritas"), RANK("Más oídas"), HISTORY("Recientes"),
-        PLAYLISTS("Listas"), SEARCH("Buscar"), ALBUM("Álbum"), ARTIST("Artista"), PLAYLIST("Lista");
+        PLAYLISTS("Listas"), SEARCH("Buscar"), ALBUM("Álbum"), ARTIST("Artista"), PLAYLIST("Lista"),
+        DISCOVERY("Al azar"), GENRES("Géneros");
 
         final String label;
         Section(String label) { this.label = label; }
@@ -494,11 +495,15 @@ public final class MainActivity extends Activity {
     }
 
     private void open(Navidrome.Item item) {
+        if (item.kind == Navidrome.Kind.GENRE) {
+            chooseGenre(item.name);
+            return;
+        }
         Section section = switch (item.kind) {
             case ARTIST -> Section.ARTIST;
             case PLAYLIST -> Section.PLAYLIST;
             case ALBUM -> Section.ALBUM;
-            case SONG -> throw new IllegalArgumentException("La canción se abre en el reproductor.");
+            case SONG, GENRE -> throw new IllegalArgumentException("El elemento no tiene una ficha.");
         };
         openDetail(section, item.id, item.name);
     }
@@ -508,6 +513,18 @@ public final class MainActivity extends Activity {
         Destination target = new Destination(section, id, label);
         if (section == Section.PLAYLIST) pages.remove(target);
         navigate(target, true);
+    }
+
+    private void openDiscovery() {
+        pages.remove(new Destination(Section.DISCOVERY, "", Section.DISCOVERY.label));
+        openDetail(Section.DISCOVERY, "", Section.DISCOVERY.label);
+    }
+
+    private void chooseGenre(String genre) {
+        if (!history.isEmpty() && history.peek().section == Section.DISCOVERY) history.pop();
+        Destination target = new Destination(Section.DISCOVERY, genre, Section.DISCOVERY.label);
+        pages.remove(target);
+        navigate(target, false);
     }
 
     private void navigate(Destination target, boolean allowCache) {
@@ -679,6 +696,8 @@ public final class MainActivity extends Activity {
                 index = new ArtistIndex(artists.artistGroups);
             }
             case FAVORITES -> data = account.favorites();
+            case DISCOVERY -> data = account.randomSongs(target.id);
+            case GENRES -> data = account.genres();
             case PLAYLISTS -> data = account.playlists();
             case RANK -> data = account.mostPlayed();
             case HISTORY -> {
@@ -735,7 +754,7 @@ public final class MainActivity extends Activity {
         }
         if (data.parent != null) addDetail(data.parent);
         List<Navidrome.Item> playable = switch (destination.section) {
-            case ALBUM, FAVORITES, RANK, HISTORY, SEARCH, PLAYLIST -> songs(data.items);
+            case ALBUM, FAVORITES, RANK, HISTORY, SEARCH, PLAYLIST, DISCOVERY -> songs(data.items);
             default -> Collections.emptyList();
         };
         if (!playable.isEmpty() && (destination.section == Section.ALBUM
@@ -750,6 +769,12 @@ public final class MainActivity extends Activity {
             actions.addView(button("Aleatorio", false, () -> play(playable, 0, true)), second);
             rootBody.addView(actions);
         }
+        if (destination.section == Section.DISCOVERY && !playable.isEmpty()) {
+            TextView play = button("Reproducir selección", true, () -> play(playable, 0, false));
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(48));
+            placement.topMargin = dp(8);
+            rootBody.addView(play, placement);
+        }
         if (data.items.isEmpty() && !data.more) {
             String empty = switch (destination.section) {
                 case SEARCH -> destination.id.isEmpty() ? "Busca un artista, un álbum o una canción."
@@ -761,6 +786,9 @@ public final class MainActivity extends Activity {
                 case FAVORITES -> "Pulsa el corazón de una canción para añadirla a tus favoritas.";
                 case RANK -> "El servidor todavía no registra reproducciones de canciones.";
                 case HISTORY -> "Cuando escuches una canción, aparecerá aquí.";
+                case DISCOVERY -> destination.id.isEmpty() ? "No hay canciones disponibles."
+                        : "No hay canciones disponibles de este género.";
+                case GENRES -> "Navidrome todavía no tiene géneros para esta biblioteca.";
                 case PLAYLISTS -> "Tu cuenta todavía no tiene listas disponibles en Navidrome.";
                 case PLAYLIST -> "Esta lista no contiene canciones.";
                 default -> "Aquí todavía no hay música.";
@@ -1100,7 +1128,8 @@ public final class MainActivity extends Activity {
         boolean detail = destination.section == Section.ALBUM || destination.section == Section.ARTIST
                 || destination.section == Section.PLAYLIST;
         LinearLayout header = line();
-        if (detail || destination.section == Section.SEARCH && !history.isEmpty()) {
+        if (detail || !history.isEmpty() && (destination.section == Section.SEARCH
+                || destination.section == Section.DISCOVERY || destination.section == Section.GENRES)) {
             header.addView(control("‹", "Volver", this::onBackPressed), new LinearLayout.LayoutParams(dp(42), dp(48)));
         } else {
             ImageView logo = new ImageView(this);
@@ -1134,7 +1163,15 @@ public final class MainActivity extends Activity {
         heading.setMaxLines(2);
         heading.setEllipsize(TextUtils.TruncateAt.END);
         heading.setPadding(0, dp(8), 0, dp(10));
-        if (destination.section == Section.PLAYLISTS) {
+        if (destination.section == Section.ALBUMS || destination.section == Section.DISCOVERY) {
+            LinearLayout libraryHeading = line();
+            libraryHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+            boolean discovery = destination.section == Section.DISCOVERY;
+            libraryHeading.addView(button(discovery ? "Otra selección" : "Al azar", false,
+                    discovery ? this::refreshCurrentPage : this::openDiscovery),
+                    new LinearLayout.LayoutParams(-2, dp(44)));
+            rootBody.addView(libraryHeading);
+        } else if (destination.section == Section.PLAYLISTS) {
             LinearLayout listHeading = line();
             listHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
             listHeading.addView(control("↻", "Actualizar listas", this::refreshCurrentPage),
@@ -1152,6 +1189,19 @@ public final class MainActivity extends Activity {
         }
         if (destination.section == Section.RANK || destination.section == Section.HISTORY) {
             addHistoryControls();
+        }
+        if (destination.section == Section.DISCOVERY) {
+            String genre = destination.id.isEmpty() ? "Todos los géneros" : destination.id;
+            TextView choose = button(genre + "  ▾", false,
+                    () -> openDetail(Section.GENRES, "", Section.GENRES.label));
+            choose.setContentDescription(genre + ". Cambiar género");
+            choose.setSingleLine(true);
+            choose.setEllipsize(TextUtils.TruncateAt.END);
+            choose.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            rootBody.addView(choose, new LinearLayout.LayoutParams(-1, dp(44)));
+        } else if (destination.section == Section.GENRES) {
+            rootBody.addView(button("Todos los géneros", false, () -> chooseGenre("")),
+                    new LinearLayout.LayoutParams(-1, dp(44)));
         }
         if (destination.section == Section.ALBUMS) addLibraryControls();
 
@@ -1254,7 +1304,8 @@ public final class MainActivity extends Activity {
 
     private void addTab(LinearLayout tabs, Section section, int icon) {
         boolean active = destination.section == section
-                || section == Section.ALBUMS && destination.section == Section.ALBUM
+                || section == Section.ALBUMS && (destination.section == Section.ALBUM
+                        || destination.section == Section.DISCOVERY || destination.section == Section.GENRES)
                 || section == Section.ARTISTS && destination.section == Section.ARTIST
                 || section == Section.PLAYLISTS && destination.section == Section.PLAYLIST
                 || section == Section.RANK && destination.section == Section.HISTORY;
@@ -2132,10 +2183,12 @@ public final class MainActivity extends Activity {
                 favorite.setVisibility(destination.section == Section.HISTORY ? View.GONE : View.VISIBLE);
             } else {
                 boolean artist = data.kind == Navidrome.Kind.ARTIST;
-                tag.setText(artist ? (indexedArtist ? group : "♬") : playlist ? "≡" : "◉");
+                tag.setText(artist ? (indexedArtist ? group : "♬") : playlist ? "≡"
+                        : data.kind == Navidrome.Kind.GENRE ? "♪" : "◉");
                 String description = switch (data.kind) {
                     case ARTIST -> data.count == 1 ? "1 álbum" : data.count + " álbumes";
                     case PLAYLIST -> songCount(data.count) + (data.owner.isEmpty() ? "" : "  ·  " + data.owner);
+                    case GENRE -> songCount(data.count);
                     default -> data.artist;
                 };
                 caption.setText(description);

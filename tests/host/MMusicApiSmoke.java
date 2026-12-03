@@ -66,6 +66,11 @@ public final class MMusicApiSmoke {
         require(album.get(0).id.equals("first") && album.get(1).id.equals("second")
                 && album.get(2).id.equals("third"), "album disc and track order");
         require(api.favorites().get(0).starred, "favorite timestamp");
+        List<Navidrome.Item> genres = api.genres();
+        require(genres.size() == 1 && genres.get(0).kind == Navidrome.Kind.GENRE
+                && genres.get(0).name.equals("Rock & canción") && genres.get(0).count == 83, "genre names and counts");
+        require(api.randomSongs("").get(0).name.equals("Todos"), "unfiltered random tracks");
+        require(api.randomSongs(genres.get(0).id).get(0).name.equals("Rock & canción"), "filtered random tracks");
         Navidrome.Item playlist = api.playlists().get(0);
         require(playlist.kind == Navidrome.Kind.PLAYLIST && playlist.count == 3 && playlist.owner.equals("ana"),
                 "playlist metadata");
@@ -121,6 +126,15 @@ public final class MMusicApiSmoke {
             }
             case "getAlbum" -> "<album id='a0' artistId='ar0'><song id='third' discNumber='2' track='1'/>"
                     + "<song id='second' track='2'/><song id='first' track='1' albumId='a0'/></album>";
+            case "getGenres" -> "<genres><genre songCount='83' albumCount='12'>Rock &amp; canción</genre>"
+                    + "<genre songCount='0'>Vacío</genre></genres>";
+            case "getRandomSongs" -> {
+                require(params.get("size").equals("40"), "bounded discovery request");
+                String genre = params.get("genre");
+                require(genre == null || genre.equals("Rock & canción"), "encoded genre");
+                yield "<randomSongs><song id='demo' title='" + (genre == null ? "Todos" : "Rock &amp; canción")
+                        + "'/></randomSongs>";
+            }
             case "getPlaylists" -> "<playlists><playlist id='p+1' name='Temas' owner='ana' songCount='3'/></playlists>";
             case "getPlaylist" -> {
                 require(params.get("id").equals("p+1"), "encoded playlist id");

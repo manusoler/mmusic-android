@@ -26,6 +26,7 @@ import org.xml.sax.ext.DefaultHandler2;
 
 final class Navidrome {
     static final int ALBUM_PAGE = 60;
+    static final int DISCOVERY_SIZE = 40;
     private static final int RANK_PAGE = 250;
     private static final int RANK_LIMIT = 50;
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -38,7 +39,7 @@ final class Navidrome {
     private final String password;
     private final RequestCancellation cancellation;
 
-    enum Kind { ALBUM, ARTIST, SONG, PLAYLIST }
+    enum Kind { ALBUM, ARTIST, SONG, PLAYLIST, GENRE }
 
     enum AlbumOrder {
         TITLE("Por título", "alphabeticalByName"),
@@ -113,6 +114,15 @@ final class Navidrome {
             cover = stored.cover();
             owner = artistId = albumId = "";
             count = year = seconds = disc = track = 0;
+            plays = 0;
+        }
+
+        Item(String genre, int songCount) {
+            kind = Kind.GENRE;
+            id = name = genre;
+            count = songCount;
+            artist = album = cover = owner = artistId = albumId = "";
+            year = seconds = disc = track = 0;
             plays = 0;
         }
     }
@@ -201,6 +211,17 @@ final class Navidrome {
 
     Result playlist(String id) throws IOException {
         return request("getPlaylist", "playlist", "id", id);
+    }
+
+    List<Item> genres() throws IOException {
+        return request("getGenres", "genres").items;
+    }
+
+    List<Item> randomSongs(String genre) throws IOException {
+        Result result = genre.isEmpty()
+                ? request("getRandomSongs", "randomSongs", "size", Integer.toString(DISCOVERY_SIZE))
+                : request("getRandomSongs", "randomSongs", "size", Integer.toString(DISCOVERY_SIZE), "genre", genre);
+        return result.items;
     }
 
     List<Item> favorites() throws IOException {
@@ -350,6 +371,8 @@ final class Navidrome {
         final Deque<String> path = new ArrayDeque<>();
         String status = "", error = "";
         String artistGroup;
+        StringBuilder genreName;
+        int genreSongs;
         boolean found, newArtistGroup;
 
         Response(String section) {
@@ -392,6 +415,10 @@ final class Navidrome {
                 artistGroup = value(a, "name");
                 newArtistGroup = true;
             }
+            if ("genres".equals(section) && depth == 2 && section.equals(path.peek()) && "genre".equals(name)) {
+                genreName = new StringBuilder();
+                genreSongs = (int) number(a, "songCount");
+            }
             boolean groupedArtist = depth == 3 && artistGroup != null && "index".equals(path.peek());
             if (kind != null && !value(a, "id").isEmpty()
                     && (depth == 2 && section.equals(path.peek()) || groupedArtist)) {
@@ -407,8 +434,17 @@ final class Navidrome {
             path.push(name);
         }
 
+        @Override public void characters(char[] chars, int start, int length) {
+            if (genreName != null && path.size() == 3) genreName.append(chars, start, length);
+        }
+
         @Override public void endElement(String uri, String name, String qName) {
             if (artistGroup != null && path.size() == 3 && "index".equals(name)) artistGroup = null;
+            if (genreName != null && path.size() == 3 && "genre".equals(name)) {
+                String genre = genreName.toString().trim();
+                if (!genre.isEmpty() && genreSongs > 0) result.items.add(new Item(genre, genreSongs));
+                genreName = null;
+            }
             path.pop();
         }
     }
