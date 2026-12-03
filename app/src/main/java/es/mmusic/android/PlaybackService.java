@@ -48,6 +48,9 @@ import java.util.concurrent.TimeUnit;
 
 @OptIn(markerClass = UnstableApi.class)
 public final class PlaybackService extends MediaSessionService implements Player.Listener {
+    static final SessionCommand SET_SLEEP_TIMER = new SessionCommand("es.mmusic.android.SET_SLEEP_TIMER", Bundle.EMPTY);
+    static final String TIMER_MINUTES = "timer_minutes";
+    static final String TIMER_DEADLINE = "timer_deadline";
     private static final long CHECKPOINT_MS = 60_000;
     private static final ExecutorService SNAPSHOTS = new ThreadPoolExecutor(
             0, 1, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
@@ -56,6 +59,8 @@ public final class PlaybackService extends MediaSessionService implements Player
     private final ExecutorService reports = Executors.newSingleThreadExecutor();
     private final Runnable reportThreshold = this::checkReport;
     private final Runnable checkpoint = this::checkpoint;
+    private final SleepTimer sleepTimer = new SleepTimer();
+    private final Runnable sleepTimerCheck = this::checkSleepTimer;
     private final Runnable persistPlaylist = this::persistPlaylist;
     private final SettableFuture<Void> queueRestored = SettableFuture.create();
     private QueueStore queueStore;
@@ -123,18 +128,21 @@ public final class PlaybackService extends MediaSessionService implements Player
                         }
                         return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                                 .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
-                                        .buildUpon().add(QueueCommand.INSERT).build())
+                                        .buildUpon().add(QueueCommand.INSERT).add(SET_SLEEP_TIMER).build())
                                 .build();
                     }
 
                     @Override public ListenableFuture<SessionResult> onCustomCommand(
                             MediaSession session, MediaSession.ControllerInfo controller, SessionCommand command,
                             Bundle args) {
-                        if (!QueueCommand.INSERT.equals(command)) {
+                        if (!QueueCommand.INSERT.equals(command) && !SET_SLEEP_TIMER.equals(command)) {
                             return MediaSession.Callback.super.onCustomCommand(session, controller, command, args);
                         }
                         if (!getPackageName().equals(controller.getPackageName())) {
                             return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED));
+                        }
+                        if (SET_SLEEP_TIMER.equals(command)) {
+                            return Futures.immediateFuture(setSleepTimer(args.getInt(TIMER_MINUTES, -1)));
                         }
                         return Futures.transform(Futures.nonCancellationPropagating(queueRestored),
                                 ignored -> insertTrack(args), runnable -> handler.post(runnable));
@@ -156,6 +164,39 @@ public final class PlaybackService extends MediaSessionService implements Player
                     }
                 }).build();
         restoreQueue();
+    }
+
+    private SessionResult setSleepTimer(int minutes) {
+        if (minutes < 0 || minutes > SleepTimer.MAX_MINUTES
+                || (minutes > 0 && player.getCurrentMediaItem() == null)) {
+            return new SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE);
+        }
+        sleepTimer.set(minutes, SystemClock.elapsedRealtime());
+        publishSleepTimer();
+        checkSleepTimer();
+        return new SessionResult(SessionResult.RESULT_SUCCESS);
+    }
+
+    private void publishSleepTimer() {
+        Bundle extras = new Bundle(session.getSessionExtras());
+        if (sleepTimer.deadline() == 0) extras.remove(TIMER_DEADLINE);
+        else extras.putLong(TIMER_DEADLINE, sleepTimer.deadline());
+        session.setSessionExtras(extras);
+    }
+
+    private void checkSleepTimer() {
+        handler.removeCallbacks(sleepTimerCheck);
+        long now = SystemClock.elapsedRealtime();
+        if (sleepTimer.expire(now)) {
+            player.pause();
+            publishSleepTimer();
+        } else if (sleepTimer.deadline() != 0) {
+            handler.postDelayed(sleepTimerCheck, sleepTimer.remaining(now));
+        }
+    }
+
+    private void clearSleepTimer() {
+        if (sleepTimer.deadline() != 0) setSleepTimer(0);
     }
 
     private SessionResult insertTrack(Bundle args) {
@@ -208,6 +249,7 @@ public final class PlaybackService extends MediaSessionService implements Player
     @Override public void onMediaItemTransition(MediaItem item, int reason) {
         saveElapsed();
         submitIfEligible();
+        if (item == null) clearSleepTimer();
         song = item == null ? null : MusicTrack.describe(item);
         Uri uri = item == null ? null : item.requestMetadata.mediaUri;
         songAccount = uri == null ? null : uri.getAuthority();
@@ -222,11 +264,13 @@ public final class PlaybackService extends MediaSessionService implements Player
     @Override public void onIsPlayingChanged(boolean playing) {
         saveElapsed();
         playingSince = playing ? SystemClock.elapsedRealtime() : -1;
+        if (playing && sleepTimer.deadline() != 0) checkSleepTimer();
         checkReport();
     }
 
     @Override public void onPlaybackStateChanged(int state) {
         if (state == Player.STATE_ENDED) {
+            clearSleepTimer();
             saveElapsed();
             submitIfEligible();
         } else if (state == Player.STATE_READY) {

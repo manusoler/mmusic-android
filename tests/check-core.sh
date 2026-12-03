@@ -24,10 +24,11 @@ fi
     "$sources/CatalogItems.java" \
     "$sources/ListeningHistory.java" \
     "$sources/QueueOrder.java" \
+    "$sources/SleepTimer.java" \
     "$sources/QueueStore.java" \
     "$tests"/*.java
 
 # The HTTP suites install JVM-global URL handlers, so use a separate process for each suite.
-for suite in AlbumPreview Api Artwork Cancellation Catalog ListeningHistory Queue QueueOrder; do
+for suite in AlbumPreview Api Artwork Cancellation Catalog ListeningHistory Queue QueueOrder SleepTimer; do
     "$java" -cp "$classes" "es.mmusic.android.MMusic${suite}Smoke"
 done

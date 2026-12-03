@@ -173,6 +173,8 @@ public final class MainActivity extends Activity {
     private LinearLayout root, playerPanel;
     private AlbumArtwork.CoverView playerCover;
     private TextView playerTitle, playerSubtitle, playToggle, playerPrevious, playerNext, shuffleToggle, repeatToggle, time;
+    private TextView sleepTimerToggle;
+    private long displayedTimerMinutes;
     private LinearLayout seekPanel;
     private SeekBar seek;
     private AbsListView list;
@@ -429,6 +431,10 @@ public final class MainActivity extends Activity {
         SessionToken token = new SessionToken(this, new ComponentName(this, PlaybackService.class));
         ListenableFuture<MediaController> future = new MediaController.Builder(this, token)
                 .setListener(new MediaController.Listener() {
+                    @Override public void onExtrasChanged(MediaController source, Bundle extras) {
+                        if (controller == source) updateSleepTimer();
+                    }
+
                     @Override public void onDisconnected(MediaController disconnected) {
                         if (controller != disconnected) return;
                         disconnected.removeListener(listener);
@@ -1573,7 +1579,12 @@ public final class MainActivity extends Activity {
         time = label("", 13, MUTED);
         time.setGravity(Gravity.END);
         time.setPadding(dp(6), 0, dp(7), dp(3));
-        seekPanel.addView(time, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout playbackInfo = line();
+        displayedTimerMinutes = 0;
+        sleepTimerToggle = button("Temporizador", false, this::showSleepTimer);
+        playbackInfo.addView(sleepTimerToggle, new LinearLayout.LayoutParams(-2, dp(44)));
+        playbackInfo.addView(time, new LinearLayout.LayoutParams(0, -2, 1));
+        seekPanel.addView(playbackInfo);
 
         LinearLayout controls = line();
         shuffleToggle = addPlaybackAction(controls, "Aleatorio", () -> {
@@ -1594,6 +1605,53 @@ public final class MainActivity extends Activity {
         if (controls.getChildCount() != 0) placement.leftMargin = dp(4);
         controls.addView(view, placement);
         return view;
+    }
+
+    private void showSleepTimer() {
+        MediaController player = controller;
+        if (player == null) return;
+        long remaining = sleepTimerMinutes();
+        int[] durations = {15, 30, 45, 60, 90};
+        String[] options = {"15 minutos", "30 minutos", "45 minutos", "1 hora", "1 hora y media"};
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                .setTitle(remaining == 0 ? "Temporizador" : "Temporizador · " + remaining + " min")
+                .setItems(options, (window, selected) -> requestSleepTimer(player, durations[selected]))
+                .setNegativeButton("Cerrar", null);
+        if (remaining > 0) {
+            dialog.setNeutralButton("Desactivar", (window, which) -> requestSleepTimer(player, 0));
+        }
+        dialog.show();
+    }
+
+    private void requestSleepTimer(MediaController player, int minutes) {
+        if (controller != player) return;
+        Bundle args = new Bundle();
+        args.putInt(PlaybackService.TIMER_MINUTES, minutes);
+        ListenableFuture<SessionResult> result = player.sendCustomCommand(PlaybackService.SET_SLEEP_TIMER, args);
+        result.addListener(() -> {
+            if (!started || controller != player) return;
+            try {
+                if (result.get().resultCode == SessionResult.RESULT_SUCCESS) return;
+            } catch (Exception ignored) {
+                // A disconnected session is reported like other command failures.
+            }
+            toast("No se pudo cambiar el temporizador.");
+        }, command -> main.post(command));
+    }
+
+    private long sleepTimerMinutes() {
+        long deadline = controller == null ? 0
+                : controller.getSessionExtras().getLong(PlaybackService.TIMER_DEADLINE);
+        return SleepTimer.remainingMinutes(deadline, SystemClock.elapsedRealtime());
+    }
+
+    private void updateSleepTimer() {
+        if (playerPanel == null) return;
+        long minutes = sleepTimerMinutes();
+        if (minutes == displayedTimerMinutes) return;
+        displayedTimerMinutes = minutes;
+        sleepTimerToggle.setText(minutes == 0 ? "Temporizador" : "Temporizador · " + minutes + " min");
+        sleepTimerToggle.setTextColor(minutes == 0 ? TEXT : ACCENT);
     }
 
     private void showRepeatModes() {
@@ -1726,6 +1784,7 @@ public final class MainActivity extends Activity {
             default -> "Repetición desactivada. Cambiar modo.";
         });
         seekPanel.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        updateSleepTimer();
         seek.setEnabled(controller.isCurrentMediaItemSeekable() && controller.getDuration() > 0);
         updateProgress();
     }
@@ -1835,6 +1894,7 @@ public final class MainActivity extends Activity {
     private void updateProgress() {
         if (!started || !expanded || controller == null || playerPanel == null
                 || controller.getCurrentMediaItem() == null) return;
+        updateSleepTimer();
         long duration = controller.getDuration();
         long position = controller.getCurrentPosition();
         if (!dragging) {
