@@ -81,6 +81,10 @@ public final class MMusicApiSmoke {
         Navidrome.Item playlist = api.playlists().get(0);
         require(playlist.kind == Navidrome.Kind.PLAYLIST && playlist.count == 3 && playlist.owner.equals("ana"),
                 "playlist metadata");
+        List<Navidrome.Item> editable = api.editablePlaylists();
+        require(editable.size() == 1 && editable.get(0).id.equals("own"), "foreign and readonly playlists excluded");
+        api.addToPlaylist("own+list", "s+3");
+        api.createPlaylist("Selección & verano", "s+3");
         Navidrome.Result detail = api.playlist("p+1");
         require(detail.parent.id.equals(playlist.id) && detail.items.size() == 3
                 && detail.items.get(0).id.equals("b") && detail.items.get(1).id.equals("a")
@@ -146,7 +150,19 @@ public final class MMusicApiSmoke {
                 yield "<randomSongs><song id='demo' title='" + (genre == null ? "Todos" : "Rock &amp; canción")
                         + "'/></randomSongs>";
             }
-            case "getPlaylists" -> "<playlists><playlist id='p+1' name='Temas' owner='ana' songCount='3'/></playlists>";
+            case "getPlaylists" -> "<playlists><playlist id='p+1' name='Temas' owner='ana' songCount='3'/>"
+                    + "<playlist id='smart' name='Automática' owner='Mix + User' readonly='true'/>"
+                    + "<playlist id='own' name='Edición' owner='mix + user'/></playlists>";
+            case "createPlaylist" -> {
+                require(params.get("name").equals("Selección & verano") && params.get("songId").equals("s+3")
+                        && !params.containsKey("playlistId"), "create a new playlist with the selected song");
+                yield "<playlist id='created' name='Selección &amp; verano'/>";
+            }
+            case "updatePlaylist" -> {
+                require(params.get("playlistId").equals("own+list") && params.get("songIdToAdd").equals("s+3")
+                        && !params.containsKey("songIndexToRemove"), "append requested song only");
+                yield "";
+            }
             case "getPlaylist" -> {
                 require(params.get("id").equals("p+1"), "encoded playlist id");
                 yield "<playlist id='p+1' name='Temas' owner='ana' songCount='3'>"

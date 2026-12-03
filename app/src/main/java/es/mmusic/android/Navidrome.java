@@ -72,6 +72,7 @@ final class Navidrome {
         final String id, name, artist, album, cover, owner, artistId, albumId;
         final int count, year, seconds, disc, track;
         final long plays;
+        final boolean readOnly;
         boolean starred;
 
         Item(Kind kind, Attributes a) {
@@ -85,6 +86,7 @@ final class Navidrome {
             albumId = value(a, "albumId");
             cover = value(a, "coverArt");
             owner = kind == Kind.PLAYLIST ? value(a, "owner") : "";
+            readOnly = kind == Kind.PLAYLIST && Boolean.parseBoolean(value(a, "readonly"));
             count = (int) number(a, kind == Kind.ARTIST ? "albumCount" : "songCount");
             year = (int) number(a, "year");
             seconds = (int) number(a, "duration");
@@ -103,6 +105,7 @@ final class Navidrome {
             album = owner = artistId = albumId = "";
             count = year = seconds = disc = track = 0;
             plays = 0;
+            readOnly = false;
         }
 
         Item(QueueStore.Track stored) {
@@ -115,6 +118,7 @@ final class Navidrome {
             owner = artistId = albumId = "";
             count = year = seconds = disc = track = 0;
             plays = 0;
+            readOnly = false;
         }
 
         Item(String genre, int songCount) {
@@ -124,6 +128,7 @@ final class Navidrome {
             artist = album = cover = owner = artistId = albumId = "";
             year = seconds = disc = track = 0;
             plays = 0;
+            readOnly = false;
         }
     }
 
@@ -207,6 +212,21 @@ final class Navidrome {
 
     List<Item> playlists() throws IOException {
         return request("getPlaylists", "playlists").items;
+    }
+
+    List<Item> editablePlaylists() throws IOException {
+        List<Item> candidates = playlists();
+        candidates.removeIf(item -> item.kind != Kind.PLAYLIST || item.readOnly
+                || !item.owner.isEmpty() && !user.equalsIgnoreCase(item.owner));
+        return candidates;
+    }
+
+    void addToPlaylist(String playlistId, String songId) throws IOException {
+        request("updatePlaylist", "", "playlistId", playlistId, "songIdToAdd", songId);
+    }
+
+    void createPlaylist(String name, String songId) throws IOException {
+        request("createPlaylist", "", "name", name, "songId", songId);
     }
 
     Result playlist(String id) throws IOException {

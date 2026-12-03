@@ -101,7 +101,7 @@ public final class MainActivity extends Activity {
     private enum Section {
         ALBUMS("Álbumes"), ARTISTS("Artistas"), FAVORITES("Favoritas"), RANK("Más oídas"), HISTORY("Recientes"),
         PLAYLISTS("Listas"), SEARCH("Buscar"), ALBUM("Álbum"), ARTIST("Artista"), PLAYLIST("Lista"),
-        DISCOVERY("Al azar"), GENRES("Géneros");
+        DISCOVERY("Al azar"), GENRES("Géneros"), PLAYLIST_PICKER("Añadir a una lista");
 
         final String label;
         Section(String label) { this.label = label; }
@@ -154,11 +154,12 @@ public final class MainActivity extends Activity {
     private AlbumArtwork artwork;
     private AlbumPreviewStore albumPreview;
     private ListeningHistory listeningHistory;
-    private TextView previewNotice;
+    private TextView previewNotice, newPlaylistButton;
     private CatalogCache pages;
     private LruCache<ScrollKey, Scroll> positions;
     private final ArrayDeque<Destination> history = new ArrayDeque<>();
     private final java.util.HashSet<String> changingFavorites = new java.util.HashSet<>();
+    private final java.util.HashSet<String> savingPlaylistSongs = new java.util.HashSet<>();
     private ConnectionStore store;
     private SharedPreferences libraryPreferences;
     private DataUsage dataUsage;
@@ -625,7 +626,9 @@ public final class MainActivity extends Activity {
                     loadTask = null;
                     loadCancellation = null;
                     Page loaded = applyCatalogPage(target, result, append);
-                    if (target.section != Section.HISTORY) pages.put(target, loaded);
+                    if (target.section != Section.HISTORY && target.section != Section.PLAYLIST_PICKER) {
+                        pages.put(target, loaded);
+                    }
                     if (append) {
                         page = loaded;
                         rows.notifyDataSetChanged();
@@ -719,6 +722,7 @@ public final class MainActivity extends Activity {
             case DISCOVERY -> data = account.randomSongs(target.id);
             case GENRES -> data = account.genres();
             case PLAYLISTS -> data = account.playlists();
+            case PLAYLIST_PICKER -> data = account.editablePlaylists();
             case RANK -> data = account.mostPlayed();
             case HISTORY -> {
                 data = new ArrayList<>();
@@ -810,6 +814,7 @@ public final class MainActivity extends Activity {
                         : "No hay canciones disponibles de este género.";
                 case GENRES -> "Navidrome todavía no tiene géneros para esta biblioteca.";
                 case PLAYLISTS -> "Tu cuenta todavía no tiene listas disponibles en Navidrome.";
+                case PLAYLIST_PICKER -> "Tu cuenta todavía no tiene listas editables en Navidrome.";
                 case PLAYLIST -> "Esta lista no contiene canciones.";
                 default -> "Aquí todavía no hay música.";
             };
@@ -820,6 +825,9 @@ public final class MainActivity extends Activity {
 
         boolean grid = showsAlbumGrid();
         list = grid ? makeAlbumGrid() : makeCatalogList();
+        if (destination.section == Section.PLAYLIST_PICKER) {
+            setPlaylistPickerBusy(savingPlaylistSongs.contains(destination.id));
+        }
         list.setClipToPadding(false);
         list.setPadding(0, dp(5), 0, dp(4));
         rows = new Rows(data.items, grid, data.artistIndex);
@@ -830,7 +838,9 @@ public final class MainActivity extends Activity {
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (position >= rows.items.size()) return;
             Navidrome.Item item = rows.items.get(position);
-            if (item.kind == Navidrome.Kind.SONG) {
+            if (destination.section == Section.PLAYLIST_PICKER) {
+                addToServerPlaylist(item);
+            } else if (item.kind == Navidrome.Kind.SONG) {
                 List<Navidrome.Item> queue = destination.section == Section.SEARCH ? songs(rows.items) : playable;
                 int index = queue.indexOf(item);
                 if (index >= 0) play(queue, index, false);
@@ -1026,15 +1036,13 @@ public final class MainActivity extends Activity {
 
     private void showTrackOptions(Navidrome.Item item) {
         String[] options = canOpenSongAlbum(item)
-                ? new String[] {"Reproducir a continuación", "Añadir al final", "Ver álbum"}
-                : new String[] {"Reproducir a continuación", "Añadir al final"};
+                ? new String[] {"Reproducir a continuación", "Añadir al final", "Añadir a una lista", "Ver álbum"}
+                : new String[] {"Reproducir a continuación", "Añadir al final", "Añadir a una lista"};
         new AlertDialog.Builder(this).setTitle(item.name)
                 .setItems(options, (dialog, option) -> {
-                    if (option == 2) {
-                        openSongAlbum(item);
-                    } else {
-                        addToQueue(item, option == 0);
-                    }
+                    if (option == 3) openSongAlbum(item);
+                    else if (option == 2) openPlaylistPicker(item);
+                    else addToQueue(item, option == 0);
                 })
                 .setNegativeButton("Cancelar", null)
                 .show();
@@ -1046,6 +1054,88 @@ public final class MainActivity extends Activity {
 
     private void openSongAlbum(Navidrome.Item song) {
         openDetail(Section.ALBUM, song.albumId, song.album.isEmpty() ? Section.ALBUM.label : song.album);
+    }
+
+    private void openPlaylistPicker(Navidrome.Item song) {
+        expanded = false;
+        openDetail(Section.PLAYLIST_PICKER, song.id, song.name);
+    }
+
+    private void addToServerPlaylist(Navidrome.Item playlist) {
+        Destination picker = destination;
+        saveToServerPlaylist(playlist.id, playlist.name, account -> account.addToPlaylist(playlist.id, picker.id));
+    }
+
+    private void showNewPlaylist() {
+        Destination picker = destination;
+        LinearLayout form = column();
+        form.setPadding(dp(20), dp(10), dp(20), 0);
+        EditText name = input("Nombre de la lista", InputType.TYPE_CLASS_TEXT, "");
+        name.setFilters(new InputFilter[] {new InputFilter.LengthFilter(120)});
+        form.addView(name, new LinearLayout.LayoutParams(-1, dp(52)));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Nueva lista").setView(form)
+                .setNegativeButton("Cancelar", null).setPositiveButton("Crear", null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String title = name.getText().toString().trim();
+            if (title.isEmpty()) {
+                name.setError("Introduce un nombre");
+                return;
+            }
+            if (destination == picker) saveToServerPlaylist("", title, account -> account.createPlaylist(title, picker.id));
+            dialog.dismiss();
+        });
+        name.requestFocus();
+    }
+
+    @FunctionalInterface
+    private interface PlaylistWrite {
+        void run(Navidrome account) throws IOException;
+    }
+
+    private void saveToServerPlaylist(String playlistId, String name, PlaylistWrite write) {
+        Navidrome account = api;
+        Destination picker = destination;
+        if (!savingPlaylistSongs.add(picker.id)) return;
+        setPlaylistPickerBusy(true);
+        changes.execute(() -> {
+            String failure = null;
+            try {
+                write.run(account);
+            } catch (IOException error) {
+                failure = connectionError(error);
+            }
+            String problem = failure;
+            main.post(() -> {
+                if (isDestroyed() || account != api) return;
+                savingPlaylistSongs.remove(picker.id);
+                boolean stillChoosing = !setup && destination == picker;
+                boolean choosingSameSong = !setup && destination.section == Section.PLAYLIST_PICKER
+                        && destination.id.equals(picker.id);
+                if (choosingSameSong) setPlaylistPickerBusy(false);
+                if (problem != null) {
+                    toast(problem);
+                    return;
+                }
+                pages.remove(new Destination(Section.PLAYLISTS, "", Section.PLAYLISTS.label));
+                for (Destination cached : pages.snapshot().keySet()) {
+                    if (cached.section == Section.PLAYLIST && cached.id.equals(playlistId)) pages.remove(cached);
+                }
+                toast(playlistId.isEmpty() ? "Lista creada: " + name : "Añadida a " + name);
+                if (stillChoosing && !history.isEmpty()) {
+                    navigate(history.pop(), true);
+                } else if (!setup && started && (destination.section == Section.PLAYLISTS
+                        || choosingSameSong && playlistId.isEmpty()
+                        || destination.section == Section.PLAYLIST && destination.id.equals(playlistId))) {
+                    refreshCurrentPage();
+                }
+            });
+        });
+    }
+
+    private void setPlaylistPickerBusy(boolean busy) {
+        if (list != null) list.setEnabled(!busy);
+        if (newPlaylistButton != null) newPlaylistButton.setEnabled(!busy);
     }
 
     private void addToQueue(Navidrome.Item item, boolean next) {
@@ -1147,6 +1237,7 @@ public final class MainActivity extends Activity {
         createRoot();
         list = null;
         rows = null;
+        newPlaylistButton = null;
         searchBody = null;
         searchInput = null;
         searchFilters = null;
@@ -1155,7 +1246,8 @@ public final class MainActivity extends Activity {
                 || destination.section == Section.PLAYLIST;
         LinearLayout header = line();
         if (detail || !history.isEmpty() && (destination.section == Section.SEARCH
-                || destination.section == Section.DISCOVERY || destination.section == Section.GENRES)) {
+                || destination.section == Section.DISCOVERY || destination.section == Section.GENRES
+                || destination.section == Section.PLAYLIST_PICKER)) {
             header.addView(iconButton(R.drawable.ic_back, "Volver", this::onBackPressed), new LinearLayout.LayoutParams(dp(48), dp(48)));
         } else {
             ImageView logo = new ImageView(this);
@@ -1183,7 +1275,8 @@ public final class MainActivity extends Activity {
 
         rootBody = column();
         root.addView(rootBody, new LinearLayout.LayoutParams(-1, 0, 1));
-        String title = detail && page != null && page.parent != null ? page.parent.name : destination.label;
+        String title = destination.section == Section.PLAYLIST_PICKER ? destination.section.label
+                : detail && page != null && page.parent != null ? page.parent.name : destination.label;
         TextView heading = label(title, 32, TEXT);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         heading.setMaxLines(2);
@@ -1215,6 +1308,14 @@ public final class MainActivity extends Activity {
         }
         if (destination.section == Section.RANK || destination.section == Section.HISTORY) {
             addHistoryControls();
+        }
+        if (destination.section == Section.PLAYLIST_PICKER) {
+            LinearLayout options = line();
+            options.addView(oneLine(destination.label, 15, MUTED), new LinearLayout.LayoutParams(0, -2, 1));
+            newPlaylistButton = button("Nueva lista", false, this::showNewPlaylist);
+            newPlaylistButton.setEnabled(!savingPlaylistSongs.contains(destination.id));
+            options.addView(newPlaylistButton, new LinearLayout.LayoutParams(-2, dp(48)));
+            rootBody.addView(options);
         }
         if (destination.section == Section.DISCOVERY) {
             String genre = destination.id.isEmpty() ? "Todos los géneros" : destination.id;
@@ -1629,6 +1730,7 @@ public final class MainActivity extends Activity {
                 positions.evictAll();
                 artwork.clear();
                 changingFavorites.clear();
+                savingPlaylistSongs.clear();
                 select(Section.ALBUMS);
             });
         });
@@ -1799,6 +1901,10 @@ public final class MainActivity extends Activity {
             }
             dialog.dismiss();
             changeFavorite(song);
+        });
+        addTrackAction(content, "Añadir a una lista", () -> {
+            dialog.dismiss();
+            openPlaylistPicker(song);
         });
         if (canOpenSongAlbum(song)) {
             addTrackAction(content, "Ver álbum", () -> {
