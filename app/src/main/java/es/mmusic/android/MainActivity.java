@@ -174,6 +174,8 @@ public final class MainActivity extends Activity {
     private Rows rows;
     private ListenableFuture<MediaController> controllerFuture;
     private MediaController controller;
+    private boolean reconnectAttempted;
+    private final Runnable reconnectPlayer = this::connectPlayer;
     private AlertDialog queueDialog;
     private QueueRows queueRows;
     private Runnable pendingPlayback;
@@ -331,6 +333,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         started = true;
+        reconnectAttempted = false;
         updateArtworkPolicy();
         artwork.setVisible(true);
         if (api != null) connectPlayer();
@@ -353,10 +356,12 @@ public final class MainActivity extends Activity {
             reloadOnStart = true;
         }
         pendingPlayback = null;
+        main.removeCallbacks(reconnectPlayer);
         if (controller != null) controller.removeListener(listener);
-        if (controllerFuture != null) MediaController.releaseFuture(controllerFuture);
+        ListenableFuture<MediaController> previous = controllerFuture;
         controller = null;
         controllerFuture = null;
+        if (previous != null) MediaController.releaseFuture(previous);
         super.onStop();
     }
 
@@ -406,25 +411,54 @@ public final class MainActivity extends Activity {
     }
 
     private void connectPlayer() {
-        if (!started || controllerFuture != null) return;
+        if (!started || api == null || controllerFuture != null) return;
+        main.removeCallbacks(reconnectPlayer);
         SessionToken token = new SessionToken(this, new ComponentName(this, PlaybackService.class));
-        ListenableFuture<MediaController> future = new MediaController.Builder(this, token).buildAsync();
+        ListenableFuture<MediaController> future = new MediaController.Builder(this, token)
+                .setListener(new MediaController.Listener() {
+                    @Override public void onDisconnected(MediaController disconnected) {
+                        if (controller != disconnected) return;
+                        disconnected.removeListener(listener);
+                        controller = null;
+                        controllerFuture = null;
+                        if (queueDialog != null) queueDialog.dismiss();
+                        updatePlayer();
+                        retryController();
+                    }
+                })
+                .buildAsync();
         controllerFuture = future;
         future.addListener(() -> {
             if (controllerFuture != future) return;
+            MediaController attached = null;
             try {
-                controller = future.get();
-                controller.addListener(listener);
-                Runnable action = pendingPlayback;
-                pendingPlayback = null;
-                if (action != null) action.run();
-                updatePlayer();
-            } catch (Exception e) {
-                controllerFuture = null;
-                pendingPlayback = null;
-                toast("El reproductor no está disponible.");
+                attached = future.get();
+            } catch (Exception ignored) {
+                // Starting or binding the media service can fail.
             }
+            if (attached == null || !attached.isConnected()) {
+                controllerFuture = null;
+                retryController();
+                return;
+            }
+            controller = attached;
+            controller.addListener(listener);
+            Runnable action = pendingPlayback;
+            pendingPlayback = null;
+            if (action != null) action.run();
+            updatePlayer();
         }, command -> main.post(command));
+    }
+
+    private void retryController() {
+        if (!started) return;
+        if (!reconnectAttempted) {
+            reconnectAttempted = true;
+            main.postDelayed(reconnectPlayer, 250);
+        } else if (pendingPlayback != null) {
+            pendingPlayback = null;
+            toast("El reproductor no está disponible.");
+        }
     }
 
     private void select(Section section) {
