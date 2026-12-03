@@ -1,0 +1,52 @@
+package es.mmusic.android;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.concurrent.TimeUnit;
+
+public final class MMusicArtworkDiskSmoke {
+    public static void main(String[] args) throws Exception {
+        Path directory = Files.createTempDirectory("mmusic-art-cache");
+        long now = System.currentTimeMillis();
+        byte[] art = {1, 2, 3};
+        try {
+            ArtworkDiskCache cache = new ArtworkDiskCache(directory);
+            cache.save("account", "../cover", 128, art, now);
+            ArtworkDiskCache reopened = new ArtworkDiskCache(directory);
+            require(Arrays.equals(reopened.read("account", "../cover", 128, now), art), "reuse after reopening");
+            require(reopened.read("other", "../cover", 128, now) == null, "account isolation");
+            require(reopened.read("account", "../cover", 256, now) == null, "size isolation");
+            require(reopened.read("account", "../cover", 128, now + TimeUnit.DAYS.toMillis(15)) == null, "expired image");
+
+            byte[] large = new byte[ArtworkDownload.MAX_BYTES];
+            for (int i = 0; i < 26; i++) cache.save("account", "cover-" + i, 256, large, now + i + 1);
+            long bytes = 0;
+            try (var files = Files.newDirectoryStream(directory)) {
+                for (Path value : files) bytes += Files.size(value);
+            }
+            require(bytes == ArtworkDiskCache.MAX_BYTES, "byte budget");
+            require(cache.read("account", "cover-0", 256, now + 30) == null, "oldest evicted");
+            require(cache.read("account", "cover-25", 256, now + 30) != null, "newest retained");
+            cache.save("account", "cover-25", 256, art, now + 31);
+            require(Arrays.equals(cache.read("account", "cover-25", 256, now + 31), art), "atomic replacement");
+
+            for (int i = 0; i <= ArtworkDiskCache.MAX_ENTRIES; i++) {
+                cache.save("account", "thumbnail-" + i, 128, art, now + 32 + i);
+            }
+            try (var files = Files.list(directory)) {
+                require(files.count() == ArtworkDiskCache.MAX_ENTRIES, "entry count budget");
+            }
+        } finally {
+            try (var files = Files.newDirectoryStream(directory)) {
+                for (Path file : files) Files.delete(file);
+            }
+            Files.delete(directory);
+        }
+        System.out.println("OK — disk artwork reuse, expiry, isolation and eviction budgets.");
+    }
+
+    private static void require(boolean valid, String label) {
+        if (!valid) throw new AssertionError(label);
+    }
+}

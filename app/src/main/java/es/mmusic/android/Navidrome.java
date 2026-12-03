@@ -463,7 +463,7 @@ final class Navidrome {
         }
     }
 
-    private static String digest(String algorithm, String value) {
+    static String digest(String algorithm, String value) {
         try {
             return hex(MessageDigest.getInstance(algorithm).digest(value.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {

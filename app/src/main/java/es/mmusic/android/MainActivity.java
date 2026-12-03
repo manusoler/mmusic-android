@@ -140,7 +140,7 @@ public final class MainActivity extends Activity {
     }
 
     private record CatalogMemory(CatalogCache pages, LruCache<ScrollKey, Scroll> positions,
-                                 AlbumArtwork.Cache covers, ConnectionStore connection) {}
+                                 AlbumArtwork.Cache covers, ArtworkDiskCache diskCovers, ConnectionStore connection) {}
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor catalog = new ThreadPoolExecutor(
@@ -238,10 +238,10 @@ public final class MainActivity extends Activity {
         Object retained = getLastNonConfigurationInstance();
         memory = retained instanceof CatalogMemory savedMemory ? savedMemory
                 : new CatalogMemory(new CatalogCache(), new LruCache<>(12), new AlbumArtwork.Cache(),
-                        new ConnectionStore(this));
+                        new ArtworkDiskCache(getCacheDir().toPath().resolve("artwork")), new ConnectionStore(this));
         pages = memory.pages;
         positions = memory.positions;
-        artwork = new AlbumArtwork(main, memory.covers);
+        artwork = new AlbumArtwork(main, memory.covers, memory.diskCovers);
         Path localFiles = getNoBackupFilesDir().toPath();
         albumPreview = new AlbumPreviewStore(localFiles);
         listeningHistory = new ListeningHistory(localFiles);

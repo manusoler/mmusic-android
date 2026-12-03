@@ -25,12 +25,14 @@ final class AlbumArtwork {
     private static final long RETRY_DELAY_MS = 60_000;
 
     private record Key(String account, String id, int size) {}
+    private record Fetch(Key image, boolean network) {}
+    private record DownloadedCover(Bitmap image, byte[] data) {}
 
     private final Handler main;
     private final ThreadPoolExecutor io = new ThreadPoolExecutor(
             2, 2, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32));
     private final Set<CoverView> attached = new LinkedHashSet<>();
-    private final Map<Key, Request> requests = new HashMap<>();
+    private final Map<Fetch, Request> requests = new HashMap<>();
     private final LruCache<Key, Long> failures = new LruCache<>(96);
     static final class Cache extends LruCache<Key, Bitmap> {
         Cache() { super(CACHE_BYTES); }
@@ -38,12 +40,14 @@ final class AlbumArtwork {
     }
 
     private final Cache images;
+    private final ArtworkDiskCache disk;
     private boolean visible;
     private boolean networkAllowed = true;
 
-    AlbumArtwork(Handler main, Cache images) {
+    AlbumArtwork(Handler main, Cache images, ArtworkDiskCache disk) {
         this.main = main;
         this.images = images;
+        this.disk = disk;
         io.allowCoreThreadTimeOut(true);
     }
 
@@ -59,10 +63,9 @@ final class AlbumArtwork {
     }
 
     private void updateRequests() {
-        if (visible && networkAllowed) {
-            for (CoverView view : attached) view.refresh();
-        } else {
-            for (CoverView view : attached) view.cancel();
+        for (CoverView view : attached) {
+            view.cancel();
+            if (visible) view.refresh();
         }
     }
 
@@ -88,66 +91,103 @@ final class AlbumArtwork {
 
     private void enqueue(CoverView view) {
         Key key = view.key;
-        if (!visible || !view.isAttachedToWindow() || key == null) return;
+        if (!visible || !view.isAttachedToWindow() || key == null || view.request != null) return;
         Bitmap cached = images.get(key);
         if (cached != null) {
             view.show(cached);
             return;
         }
-        if (!networkAllowed || !view.download) return;
         Long failedAt = failures.get(key);
-        if (failedAt != null && SystemClock.elapsedRealtime() - failedAt < RETRY_DELAY_MS) return;
-        Request existing = requests.get(key);
+        boolean retry = failedAt == null || SystemClock.elapsedRealtime() - failedAt >= RETRY_DELAY_MS;
+        Fetch fetch = new Fetch(key, networkAllowed && view.download && retry);
+        Request existing = requests.get(fetch);
         if (existing != null) {
-            existing.targets.add(view);
+            existing.join(view);
             return;
         }
-        Request request = new Request(key, view.account);
-        request.targets.add(view);
-        requests.put(key, request);
+        Request request = new Request(fetch, view.account);
+        request.join(view);
+        requests.put(fetch, request);
         try {
             io.execute(request.task);
         } catch (RejectedExecutionException saturated) {
-            requests.remove(key);
+            requests.remove(fetch);
+            view.request = null;
         }
     }
 
     private void unsubscribe(CoverView view) {
-        if (view.key == null) return;
-        Request request = requests.get(view.key);
-        if (request != null && request.targets.remove(view) && request.targets.isEmpty()) {
-            requests.remove(view.key);
+        Request request = view.request;
+        if (request == null) return;
+        view.request = null;
+        request.targets.remove(view);
+        if (request.targets.isEmpty()) {
+            requests.remove(request.fetch);
             request.task.cancel(true);
             io.remove(request.task);
         }
     }
 
     private final class Request {
+        final Fetch fetch;
         final Set<CoverView> targets = new LinkedHashSet<>();
         final FutureTask<Void> task;
 
-        Request(Key key, Navidrome account) {
+        Request(Fetch fetch, Navidrome account) {
+            this.fetch = fetch;
             task = new FutureTask<>(() -> {
-                Bitmap result = null;
-                try {
-                    byte[] data = ArtworkDownload.read(account, key.id, key.size);
-                    if (!Thread.currentThread().isInterrupted()) result = decode(data, key.size);
-                } catch (IOException | RuntimeException ignored) {
-                    // The placeholder remains visible.
-                }
-                Bitmap bitmap = result;
+                Key key = fetch.image;
+                Bitmap cached = readCachedCover(key);
+                DownloadedCover downloaded = cached == null && fetch.network && !Thread.currentThread().isInterrupted()
+                        ? downloadCover(account, key) : null;
+                Bitmap bitmap = downloaded == null ? cached : downloaded.image;
                 main.post(() -> {
-                    if (requests.get(key) != this) return;
-                    requests.remove(key);
+                    if (requests.get(fetch) != this) return;
+                    requests.remove(fetch);
                     if (bitmap == null) {
-                        failures.put(key, SystemClock.elapsedRealtime());
+                        if (fetch.network) failures.put(key, SystemClock.elapsedRealtime());
                     } else {
                         images.put(key, bitmap);
-                        for (CoverView target : targets) target.show(bitmap);
+                    }
+                    for (CoverView view : targets) {
+                        view.request = null;
+                        if (bitmap != null) view.show(bitmap);
                     }
                 });
+                if (downloaded != null && !Thread.currentThread().isInterrupted()) {
+                    try {
+                        disk.save(key.account, key.id, key.size, downloaded.data, System.currentTimeMillis());
+                    } catch (IOException ignored) {
+                        // The decoded cover is already available to the view.
+                    }
+                }
                 return null;
             });
+        }
+
+        void join(CoverView view) {
+            targets.add(view);
+            view.request = this;
+        }
+    }
+
+    private Bitmap readCachedCover(Key key) {
+        try {
+            byte[] data = disk.read(key.account, key.id, key.size, System.currentTimeMillis());
+            return data == null || Thread.currentThread().isInterrupted() ? null : decode(data, key.size);
+        } catch (IOException | RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static DownloadedCover downloadCover(Navidrome account, Key key) {
+        try {
+            byte[] data = ArtworkDownload.read(account, key.id, key.size);
+            if (Thread.currentThread().isInterrupted()) return null;
+            Bitmap bitmap = decode(data, key.size);
+            return bitmap == null ? null : new DownloadedCover(bitmap, data);
+        } catch (IOException | RuntimeException ignored) {
+            return null;
         }
     }
 
@@ -168,6 +208,7 @@ final class AlbumArtwork {
         private final int placeholderTint;
         private Navidrome account;
         private Key key;
+        private Request request;
         private boolean displayed;
         private boolean download;
 
@@ -212,7 +253,10 @@ final class AlbumArtwork {
             if (visible && isAttachedToWindow() && key != null && !displayed) {
                 Bitmap cached = images.get(key);
                 if (cached != null) show(cached);
-                else if (networkAllowed && download) postDelayed(load, SCROLL_DELAY_MS);
+                else if (request == null) {
+                    removeCallbacks(load);
+                    postDelayed(load, SCROLL_DELAY_MS);
+                }
             }
         }
 

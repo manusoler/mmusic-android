@@ -1,0 +1,90 @@
+package es.mmusic.android;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+final class ArtworkDiskCache {
+    static final int MAX_BYTES = 12 * 1_024 * 1_024;
+    static final int MAX_ENTRIES = 192;
+    private static final long MAX_AGE_MS = TimeUnit.DAYS.toMillis(14);
+    private static final String EXTENSION = ".cover";
+    private final Path directory;
+
+    private record Entry(Path path, long bytes, long storedAt) {}
+
+    ArtworkDiskCache(Path directory) {
+        this.directory = directory;
+    }
+
+    byte[] read(String account, String id, int size, long now) throws IOException {
+        Path file = file(account, id, size);
+        try {
+            long length = Files.size(file);
+            if (length <= 0 || length > ArtworkDownload.MAX_BYTES
+                    || expired(Files.getLastModifiedTime(file).toMillis(), now)) return null;
+            return Files.readAllBytes(file);
+        } catch (NoSuchFileException absent) {
+            return null;
+        }
+    }
+
+    synchronized void save(String account, String id, int size, byte[] data, long now) throws IOException {
+        if (data.length == 0 || data.length > ArtworkDownload.MAX_BYTES) return;
+        Path destination = file(account, id, size);
+        Files.createDirectories(directory);
+        Path pending = Files.createTempFile(directory, "artwork", ".new");
+        try {
+            Files.write(pending, data);
+            Files.setLastModifiedTime(pending, FileTime.fromMillis(now));
+            makeRoom(destination, data.length, now);
+            Files.move(pending, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(pending);
+        }
+    }
+
+    private void makeRoom(Path destination, int newBytes, long now) throws IOException {
+        List<Entry> remaining = new ArrayList<>();
+        long bytes = newBytes;
+        try (var files = Files.newDirectoryStream(directory, "*" + EXTENSION)) {
+            for (Path existing : files) {
+                if (existing.equals(destination)) continue;
+                try {
+                    long storedAt = Files.getLastModifiedTime(existing).toMillis();
+                    long length = Files.size(existing);
+                    if (expired(storedAt, now) || length <= 0 || length > ArtworkDownload.MAX_BYTES) {
+                        Files.deleteIfExists(existing);
+                        continue;
+                    }
+                    bytes += length;
+                    remaining.add(new Entry(existing, length, storedAt));
+                } catch (NoSuchFileException removed) {
+                    // Android may reclaim its cache directory during this scan.
+                }
+            }
+        }
+        remaining.sort(Comparator.comparingLong(Entry::storedAt));
+        int evicted = 0;
+        while (bytes > MAX_BYTES || remaining.size() - evicted + 1 > MAX_ENTRIES) {
+            Entry oldest = remaining.get(evicted++);
+            Files.deleteIfExists(oldest.path);
+            bytes -= oldest.bytes;
+        }
+    }
+
+    private Path file(String account, String id, int size) {
+        return directory.resolve(Navidrome.digest("SHA-256", account + "\n" + size + "\n" + id) + EXTENSION);
+    }
+
+    private static boolean expired(long storedAt, long now) {
+        return storedAt < now - MAX_AGE_MS || storedAt > now;
+    }
+}
