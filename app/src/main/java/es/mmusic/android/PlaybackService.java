@@ -128,14 +128,16 @@ public final class PlaybackService extends MediaSessionService implements Player
                         }
                         return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                                 .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
-                                        .buildUpon().add(QueueCommand.INSERT).add(SET_SLEEP_TIMER).build())
+                                        .buildUpon().add(QueueCommand.INSERT).add(QueueCommand.MOVE_NEXT)
+                                        .add(SET_SLEEP_TIMER).build())
                                 .build();
                     }
 
                     @Override public ListenableFuture<SessionResult> onCustomCommand(
                             MediaSession session, MediaSession.ControllerInfo controller, SessionCommand command,
                             Bundle args) {
-                        if (!QueueCommand.INSERT.equals(command) && !SET_SLEEP_TIMER.equals(command)) {
+                        boolean move = QueueCommand.MOVE_NEXT.equals(command);
+                        if (!move && !QueueCommand.INSERT.equals(command) && !SET_SLEEP_TIMER.equals(command)) {
                             return MediaSession.Callback.super.onCustomCommand(session, controller, command, args);
                         }
                         if (!getPackageName().equals(controller.getPackageName())) {
@@ -144,6 +146,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                         if (SET_SLEEP_TIMER.equals(command)) {
                             return Futures.immediateFuture(setSleepTimer(args.getInt(TIMER_MINUTES, -1)));
                         }
+                        if (move) return Futures.immediateFuture(moveTrackNext(args));
                         return Futures.transform(Futures.nonCancellationPropagating(queueRestored),
                                 ignored -> insertTrack(args), runnable -> handler.post(runnable));
                     }
@@ -218,6 +221,30 @@ public final class PlaybackService extends MediaSessionService implements Player
         if (count == 0) player.setPlayWhenReady(false);
         player.addMediaItem(insertion, track);
         if (order != null) player.setShuffleOrder(new ShuffleOrder.DefaultShuffleOrder(order, System.nanoTime()));
+        return new SessionResult(SessionResult.RESULT_SUCCESS);
+    }
+
+    private SessionResult moveTrackNext(Bundle args) {
+        int track = args.getInt("index", C.INDEX_UNSET);
+        int current = player.getCurrentMediaItemIndex();
+        if (track < 0 || track >= player.getMediaItemCount() || current < 0 || track == current) {
+            return new SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE);
+        }
+        Uri uri = player.getMediaItemAt(track).requestMetadata.mediaUri;
+        if (uri == null || !uri.toString().equals(args.getString("track"))) {
+            return new SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE);
+        }
+        boolean shuffle = player.getShuffleModeEnabled();
+        Timeline timeline = player.getCurrentTimeline();
+        if (timeline.getNextWindowIndex(current, Player.REPEAT_MODE_OFF, shuffle) != track) {
+            if (shuffle) {
+                int[] order = MusicTrack.shuffledIndices(timeline);
+                QueueOrder.moveAfter(order, track, current);
+                player.setShuffleOrder(new ShuffleOrder.DefaultShuffleOrder(order, System.nanoTime()));
+            } else {
+                player.moveMediaItem(track, track < current ? current : current + 1);
+            }
+        }
         return new SessionResult(SessionResult.RESULT_SUCCESS);
     }
 

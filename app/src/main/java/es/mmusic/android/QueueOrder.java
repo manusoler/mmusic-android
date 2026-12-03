@@ -13,4 +13,21 @@ final class QueueOrder {
         if (position < updated.length) updated[position] = playlistIndex;
         return updated;
     }
+
+    static void moveAfter(int[] order, int track, int current) {
+        int from = -1;
+        int anchor = -1;
+        for (int position = 0; position < order.length; position++) {
+            if (order[position] == track) from = position;
+            if (order[position] == current) anchor = position;
+        }
+        if (from == -1 || anchor == -1 || from == anchor) return;
+        if (from < anchor) {
+            System.arraycopy(order, from + 1, order, from, anchor - from);
+            order[anchor] = track;
+        } else {
+            System.arraycopy(order, anchor + 1, order, anchor + 2, from - anchor - 1);
+            order[anchor + 1] = track;
+        }
+    }
 }

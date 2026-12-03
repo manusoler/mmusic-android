@@ -10,12 +10,15 @@ public final class MMusicQueueOrderSmoke {
         check(new int[]{3, 0, 2, 1}, 4, -1, new int[]{3, 0, 2, 1, 4});
         check(new int[0], 0, -1, new int[]{0});
         for (int size = 1; size <= 6; size++) setup(new int[size], 0);
-        System.out.println("OK — inserts at the next or last play position while preserving shuffled order.");
+        System.out.println("OK — inserts and moves tracks while preserving the rest of the shuffled order.");
     }
 
     private static void setup(int[] order, int length) {
         if (length == order.length) {
-            for (int current : order) validate(order, current + 1, current);
+            for (int current : order) {
+                validate(order, current + 1, current);
+                for (int track : order) validateMove(order, track, current);
+            }
             validate(order, order.length, -1);
             return;
         }
@@ -25,6 +28,22 @@ public final class MMusicQueueOrderSmoke {
             if (used) continue;
             order[length] = candidate;
             setup(order, length + 1);
+        }
+    }
+
+    private static void validateMove(int[] before, int track, int current) {
+        int[] actual = before.clone();
+        QueueOrder.moveAfter(actual, track, current);
+        List<Integer> expected = new ArrayList<>();
+        for (int item : before) expected.add(item);
+        if (track != current) {
+            expected.remove(Integer.valueOf(track));
+            expected.add(expected.indexOf(current) + 1, track);
+        }
+        for (int i = 0; i < actual.length; i++) {
+            if (actual[i] != expected.get(i)) {
+                throw new AssertionError("Wrong order after move: " + Arrays.toString(actual));
+            }
         }
     }
 

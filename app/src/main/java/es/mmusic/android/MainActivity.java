@@ -199,7 +199,7 @@ public final class MainActivity extends Activity {
     private MediaController controller;
     private boolean reconnectAttempted;
     private final Runnable reconnectPlayer = this::connectPlayer;
-    private AlertDialog queueDialog;
+    private AlertDialog queueDialog, queueTrackDialog;
     private QueueRows queueRows;
     private AlertDialog trackDialog;
     private Future<?> trackLookup;
@@ -220,6 +220,10 @@ public final class MainActivity extends Activity {
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) && trackDialog != null) trackDialog.dismiss();
             updatePlayer();
             if (queueRows == null) return;
+            if (player.getMediaItemCount() == 0) {
+                queueDialog.dismiss();
+                return;
+            }
             if (events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) {
                 queueRows.updateOrder();
             } else if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
@@ -2137,36 +2141,71 @@ public final class MainActivity extends Activity {
                     if (player.getPlaybackState() == Player.STATE_IDLE) player.prepare();
                     player.play();
                 })
+                .setNeutralButton("Pista actual", null)
                 .setNegativeButton("Cerrar", null)
                 .create();
         queueDialog.setOnDismissListener(dialog -> {
+            if (queueTrackDialog != null) queueTrackDialog.dismiss();
+            queueTrackDialog = null;
             queueDialog = null;
             queueRows = null;
         });
         queueDialog.show();
         ListView queueList = queueDialog.getListView();
-        queueList.setSelection(adapter.currentRow);
-        queueList.setOnItemLongClickListener((parent, view, position, id) -> {
-            int index = adapter.mediaIndex(position);
-            MediaItem item = adapter.getItem(position);
-            new AlertDialog.Builder(this).setTitle(item.mediaMetadata.title)
-                    .setItems(new String[] {"Quitar de la cola"}, (dialog, option) -> {
-                        if (controller == player && index < player.getMediaItemCount()
-                                && item.equals(player.getMediaItemAt(index))) {
-                            player.removeMediaItem(index);
-                            if (player.getMediaItemCount() == 0 && queueDialog != null) queueDialog.dismiss();
-                        }
-                    })
-                    .setNegativeButton("Cancelar", null)
-                    .show();
-            return true;
-        });
+        queueList.setSelectionFromTop(adapter.currentRow(), 0);
+        queueDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v ->
+                queueList.setSelectionFromTop(adapter.currentRow(), 0));
+        queueList.setOnItemLongClickListener((parent, view, position, id) ->
+                showQueueActions(player, adapter, position));
+    }
+
+    private boolean showQueueActions(MediaController player, QueueRows adapter, int row) {
+        int index = adapter.mediaIndex(row);
+        MediaItem item = adapter.getItem(row);
+        int revision = adapter.orderRevision;
+        Uri uri = item.requestMetadata.mediaUri;
+        boolean movable = uri != null && index != player.getCurrentMediaItemIndex();
+        String[] options = movable ? new String[] {"Mover después de la pista actual", "Quitar de la cola"}
+                : new String[] {"Quitar de la cola"};
+        queueTrackDialog = new AlertDialog.Builder(this).setTitle(item.mediaMetadata.title)
+                .setItems(options, (dialog, option) -> {
+                    if (controller != player || queueRows != adapter || revision != adapter.orderRevision
+                            || index >= player.getMediaItemCount() || !item.equals(player.getMediaItemAt(index))) {
+                        toast("La cola ha cambiado. Vuelve a seleccionar la canción.");
+                        return;
+                    }
+                    if (movable && option == 0) moveQueuedTrackNext(player, index, uri);
+                    else player.removeMediaItem(index);
+                })
+                .setNegativeButton("Cancelar", null)
+                .setOnDismissListener(dialog -> {
+                    if (queueTrackDialog == dialog) queueTrackDialog = null;
+                })
+                .show();
+        return true;
+    }
+
+    private void moveQueuedTrackNext(MediaController player, int index, Uri uri) {
+        ListenableFuture<SessionResult> result = player.sendCustomCommand(
+                QueueCommand.MOVE_NEXT, QueueCommand.moveNext(index, uri.toString()));
+        result.addListener(() -> {
+            if (!started || isDestroyed() || controller != player) return;
+            try {
+                if (result.get().resultCode == SessionResult.RESULT_SUCCESS) {
+                    toast("Colocada después de la pista actual");
+                    return;
+                }
+            } catch (Exception ignored) {
+                // A disconnected session is reported like a rejected edit.
+            }
+            toast("No se pudo mover la canción en la cola.");
+        }, command -> main.post(command));
     }
 
     private final class QueueRows extends BaseAdapter {
         private final Player player;
         private int[] shuffledIndices;
-        private int currentRow;
+        private int orderRevision;
 
         QueueRows(Player player) {
             this.player = player;
@@ -2174,19 +2213,19 @@ public final class MainActivity extends Activity {
         }
 
         void updateOrder() {
-            int current = player.getCurrentMediaItemIndex();
-            currentRow = current == C.INDEX_UNSET ? 0 : current;
-            shuffledIndices = null;
-            if (player.getShuffleModeEnabled() && getCount() > 0) {
-                shuffledIndices = MusicTrack.shuffledIndices(player.getCurrentTimeline());
-                for (int row = 0; row < shuffledIndices.length; row++) {
-                    if (shuffledIndices[row] == current) {
-                        currentRow = row;
-                        break;
-                    }
-                }
-            }
+            orderRevision++;
+            shuffledIndices = player.getShuffleModeEnabled()
+                    ? MusicTrack.shuffledIndices(player.getCurrentTimeline()) : null;
             notifyDataSetChanged();
+        }
+
+        int currentRow() {
+            int current = player.getCurrentMediaItemIndex();
+            if (shuffledIndices == null) return Math.max(0, current);
+            for (int row = 0; row < shuffledIndices.length; row++) {
+                if (shuffledIndices[row] == current) return row;
+            }
+            return 0;
         }
 
         int mediaIndex(int row) { return shuffledIndices == null ? row : shuffledIndices[row]; }
