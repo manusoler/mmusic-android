@@ -21,6 +21,7 @@ final class ArtworkDiskCache {
     static final int MAX_BYTES = 48 * 1_024 * 1_024;
     static final int MAX_ENTRIES = 1_536;
     private static final long MAX_AGE_MS = TimeUnit.DAYS.toMillis(14);
+    private static final long TOUCH_AFTER_MS = TimeUnit.DAYS.toMillis(1);
     private static final String EXTENSION = ".cover";
     private static final Object WRITES = new Object();
     // Space used per cache directory after the last full scan plus later saves, so most saves skip the scan.
@@ -45,14 +46,17 @@ final class ArtworkDiskCache {
         Path file = file(account, id, size);
         try {
             long length = Files.size(file);
-            if (length <= 0 || length > ArtworkDownload.MAX_BYTES
-                    || expired(Files.getLastModifiedTime(file).toMillis(), now)) return null;
+            long storedAt = Files.getLastModifiedTime(file).toMillis();
+            if (length <= 0 || length > ArtworkDownload.MAX_BYTES || expired(storedAt, now)) return null;
             byte[] data = Files.readAllBytes(file);
             // Mark the cover as recently used so eviction drops the ones nobody looks at first.
-            try {
-                Files.setLastModifiedTime(file, FileTime.fromMillis(now));
-            } catch (IOException ignored) {
-                // A cover that cannot be touched is still valid; it just ages from its last write.
+            // A day's precision is enough for that, and spares a metadata write on every read.
+            if (now - storedAt > TOUCH_AFTER_MS) {
+                try {
+                    Files.setLastModifiedTime(file, FileTime.fromMillis(now));
+                } catch (IOException ignored) {
+                    // A cover that cannot be touched is still valid; it just ages from its last write.
+                }
             }
             return data;
         } catch (NoSuchFileException absent) {

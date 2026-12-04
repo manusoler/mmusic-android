@@ -37,7 +37,8 @@ public final class MMusicArtworkDiskSmoke {
                 for (Path value : files) bytes += Files.size(value);
             }
             require(bytes == ArtworkDiskCache.MAX_BYTES, "byte budget");
-            long later = now + covers + 1;
+            // Reads refresh a cover's date only once it is a day old, so read the budget test two days later.
+            long later = now + TimeUnit.DAYS.toMillis(2) + covers + 1;
             require(cache.read("account", "cover-0", 256, later) == null, "oldest evicted");
             require(cache.read("account", "cover-" + (covers - 1), 256, later) != null, "newest retained");
             require(cache.read("account", "cover-2", 256, later) != null, "recently read cover kept");
