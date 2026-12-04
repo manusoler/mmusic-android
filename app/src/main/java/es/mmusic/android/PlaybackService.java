@@ -117,10 +117,14 @@ public final class PlaybackService extends MediaSessionService implements Player
         ProgressiveMediaSource.Factory media = new ProgressiveMediaSource.Factory(sources)
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy() {
                     @Override public long getRetryDelayMsFor(LoadErrorInfo error) {
-                        if (error.exception instanceof HttpDataSource.InvalidResponseCodeException response
-                                && response.responseCode >= 400 && response.responseCode < 500
-                                && response.responseCode != 408 && response.responseCode != 429) {
-                            return C.TIME_UNSET;
+                        if (error.exception instanceof HttpDataSource.InvalidResponseCodeException response) {
+                            int status = response.responseCode;
+                            if (StreamRetry.serverBusy(status)) {
+                                long delay = StreamRetry.delay(error.errorCount, response.headerFields,
+                                        System.currentTimeMillis());
+                                return delay == StreamRetry.STOP ? C.TIME_UNSET : delay;
+                            }
+                            if (status >= 400 && status < 500 && status != 408) return C.TIME_UNSET;
                         }
                         return super.getRetryDelayMsFor(error);
                     }

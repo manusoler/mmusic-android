@@ -109,8 +109,14 @@ public final class PlaybackSmokeTest {
                         new SessionToken(activity, new ComponentName(activity, PlaybackService.class))).buildAsync()));
                 try {
                     MediaController player = session.get().get(15, TimeUnit.SECONDS);
+                    await(app, "long server cooldown stops automatic retries", activity ->
+                            player.getPlayerError() != null && described(activity, "Reintentar reproducción") != null);
+                    await(app, "server is busy message", activity ->
+                            text(activity, "Navidrome está ocupado. Reintenta más tarde") != null);
+                    app.onActivity(activity -> click(described(activity, "Reintentar reproducción")));
                     await(app, "first album track playback", activity -> playing(player, SmokeNavidrome.FIRST_ID)
                             && !player.getShuffleModeEnabled() && player.getMediaItemCount() == 2);
+                    assertTrue("The server asked for a two-second delay", server.shortWaitNanos() >= TimeUnit.SECONDS.toNanos(2));
 
                     app.onActivity(activity -> click(find(activity.getWindow().getDecorView(), view ->
                             view.isShown() && view.isClickable()

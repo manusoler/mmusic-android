@@ -57,6 +57,7 @@ import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionResult;
 import androidx.media3.session.SessionToken;
@@ -2632,6 +2633,10 @@ public final class MainActivity extends Activity {
     }
 
     private String playbackError(PlaybackException error) {
+        if (error.getCause() instanceof HttpDataSource.InvalidResponseCodeException response
+                && StreamRetry.serverBusy(response.responseCode)) {
+            return "Navidrome está ocupado. Reintenta más tarde";
+        }
         return switch (error.errorCode) {
             case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
                     network != null && network.getActiveNetwork() == null
