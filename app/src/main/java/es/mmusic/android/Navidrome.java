@@ -456,7 +456,9 @@ final class Navidrome {
             reader.setErrorHandler(handler);
             reader.parse(new org.xml.sax.InputSource(new Bounded(input)));
         } catch (SAXException e) {
-            if (e.getCause() instanceof IOException) throw (IOException) e.getCause();
+            // Android's SAXException keeps the wrapped exception in getException(), not in getCause().
+            Throwable inner = e.getException() != null ? e.getException() : e.getCause();
+            if (inner instanceof IOException) throw (IOException) inner;
             throw new ApiException("La respuesta del servidor no tiene el formato Subsonic.", e);
         } catch (ParserConfigurationException e) {
             throw new ApiException("No se pudo leer la respuesta del servidor.", e);
