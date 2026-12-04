@@ -243,6 +243,8 @@ public final class MainActivity extends Activity {
     private SeekBar seek;
     private AbsListView list;
     private Rows rows;
+    // Song id of the current media item, so lists can mark the row that is playing.
+    private String playingSongId = "";
     private ListenableFuture<MediaController> controllerFuture;
     private MediaController controller;
     private boolean reconnectAttempted;
@@ -2799,6 +2801,11 @@ public final class MainActivity extends Activity {
         main.removeCallbacks(progress);
         if (playerPanel == null) return;
         MediaItem current = controller == null ? null : controller.getCurrentMediaItem();
+        String playingId = current == null ? "" : current.mediaId;
+        if (!playingId.equals(playingSongId)) {
+            playingSongId = playingId;
+            if (rows != null && !rows.tiles) rows.notifyDataSetChanged();
+        }
         boolean preparing = queuePreparation != null;
         playerPanel.setVisibility(playerVisible() ? View.VISIBLE : View.GONE);
         if (current == null) {
@@ -3390,6 +3397,11 @@ public final class MainActivity extends Activity {
             boolean indexedArtist = data.kind == Navidrome.Kind.ARTIST && destination.section == Section.ARTISTS
                     && page.artistIndex.sections().length != 0;
             tag.setVisibility(hasCover ? View.GONE : indexedArtist && group.isEmpty() ? View.INVISIBLE : View.VISIBLE);
+            boolean playing = song && !data.id.isEmpty() && data.id.equals(playingSongId);
+            title.setTextColor(playing ? ACCENT : TEXT);
+            tag.setTextColor(playing ? BACKGROUND : ACCENT);
+            tag.setBackground(round(playing ? ACCENT : SURFACE, 10));
+            if (Build.VERSION.SDK_INT >= 30) setStateDescription(playing ? "Sonando ahora" : null);
             if (song) {
                 boolean album = destination.section == Section.ALBUM;
                 tag.setText(album && data.track > 0 ? String.valueOf(data.track) : "♪");
