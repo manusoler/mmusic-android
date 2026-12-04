@@ -1889,6 +1889,12 @@ public final class MainActivity extends Activity {
                 libraryHeading.addView(button(discovery ? "Otra selección" : "Canciones al azar", false,
                         discovery ? this::refreshCurrentPage : this::openDiscovery),
                         new LinearLayout.LayoutParams(-2, dp(48)));
+                // The same refresh control as the other lists, instead of only inside the order dialog.
+                if (!discovery) {
+                    libraryHeading.addView(iconButton(R.drawable.ic_refresh, "Actualizar álbumes", () -> {
+                        if (pendingLoad == null) refreshCurrentPage();
+                    }), new LinearLayout.LayoutParams(dp(48), dp(48)));
+                }
             }
             rootBody.addView(libraryHeading);
         } else if (destination.section == Section.PLAYLISTS || refreshableTrackList(destination.section)) {
