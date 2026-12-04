@@ -3436,7 +3436,7 @@ public final class MainActivity extends Activity {
                 return tile;
             }
             Row row = recycled == null ? new Row() : (Row) recycled;
-            row.bind(getItem(position), index.headingAt(position));
+            row.bind(getItem(position), index.headingAt(position), position + 1);
             return row;
         }
 
@@ -3543,7 +3543,7 @@ public final class MainActivity extends Activity {
             addView(more, new LayoutParams(dp(44), dp(48)));
         }
 
-        void bind(Navidrome.Item data, String group) {
+        void bind(Navidrome.Item data, String group, int place) {
             item = data;
             title.setText(data.name);
             boolean song = data.kind == Navidrome.Kind.SONG;
@@ -3557,13 +3557,17 @@ public final class MainActivity extends Activity {
             boolean playing = song && !data.id.isEmpty() && data.id.equals(playingSongId);
             title.setTextColor(playing ? ACCENT : TEXT);
             tag.setTextColor(playing ? BACKGROUND : ACCENT);
-            // Artists and playlists show the same vector icons as their tabs rather than a text glyph.
+            // A song shows its track number in an album and its place in the ranking; otherwise an icon.
+            String number = !song ? "" : destination.section == Section.ALBUM && data.track > 0 ? String.valueOf(data.track)
+                    : destination.section == Section.RANK ? String.valueOf(place) : "";
+            // Songs, artists and playlists use the same vector icons as the app rather than text glyphs.
             int icon = data.kind == Navidrome.Kind.ARTIST && !indexedArtist ? R.drawable.ic_artists
-                    : playlist ? R.drawable.ic_playlists : 0;
+                    : playlist ? R.drawable.ic_playlists : song && number.isEmpty() ? R.drawable.ic_note : 0;
             if (icon != 0) {
                 Drawable symbol = getDrawable(icon).mutate();
-                symbol.setTint(ACCENT);
-                tag.setBackground(new LayerDrawable(new Drawable[] {round(SURFACE, 10), new InsetDrawable(symbol, dp(13))}));
+                symbol.setTint(playing ? BACKGROUND : ACCENT);
+                tag.setBackground(new LayerDrawable(new Drawable[] {round(playing ? ACCENT : SURFACE, 10),
+                        new InsetDrawable(symbol, dp(13))}));
             } else {
                 tag.setBackground(round(playing ? ACCENT : SURFACE, 10));
             }
@@ -3572,7 +3576,7 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 30) setStateDescription(playing ? "Sonando ahora" : null);
             if (song) {
                 boolean album = destination.section == Section.ALBUM;
-                tag.setText(album && data.track > 0 ? String.valueOf(data.track) : "♪");
+                tag.setText(number);
                 String description = data.artist;
                 if (destination.section == Section.RANK) {
                     description = data.plays + (data.plays == 1 ? " reproducción" : " reproducciones")
