@@ -326,7 +326,7 @@ public final class MainActivity extends Activity {
         recentSearches = new RecentSearches(libraryPreferences);
         gridAlbums = libraryPreferences.getBoolean("grid", true);
         connecting = true;
-        showSetup("Cargando la conexión…");
+        showStartup();
         changes.execute(() -> {
             Navidrome account = null;
             boolean failed = false;
@@ -2337,6 +2337,27 @@ public final class MainActivity extends Activity {
         scroll.addView(content);
         new AlertDialog.Builder(this).setTitle("Ahorro de datos").setView(scroll)
                 .setPositiveButton("Cerrar", null).show();
+    }
+
+    // While the saved account is read: a user who has one should not glimpse an empty connection form.
+    private void showStartup() {
+        setup = true;
+        searchBody = null;
+        searchInput = null;
+        playerPanel = null;
+        main.removeCallbacks(progress);
+        main.removeCallbacks(sleepTimerLabel);
+        createRoot();
+        list = null;
+        rows = null;
+        root.setGravity(Gravity.CENTER);
+        ProgressBar indicator = new ProgressBar(this);
+        indicator.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
+        indicator.setContentDescription("Cargando la conexión");
+        // Usually the account is ready sooner; the indicator only shows on a slow start.
+        indicator.setVisibility(View.INVISIBLE);
+        root.addView(indicator, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        indicator.postDelayed(() -> indicator.setVisibility(View.VISIBLE), 500);
     }
 
     private void showSetup(String initialMessage) {
