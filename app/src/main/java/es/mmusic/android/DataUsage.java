@@ -50,4 +50,12 @@ final class DataUsage {
     int streamBitRate() {
         return shouldSave() ? meteredQuality().kbps : 0;
     }
+
+    void observeChanges(SharedPreferences.OnSharedPreferenceChangeListener listener) {
+        preferences.registerOnSharedPreferenceChangeListener(listener);
+    }
+
+    void stopObservingChanges(SharedPreferences.OnSharedPreferenceChangeListener listener) {
+        preferences.unregisterOnSharedPreferenceChangeListener(listener);
+    }
 }

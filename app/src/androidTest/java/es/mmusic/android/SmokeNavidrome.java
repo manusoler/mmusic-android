@@ -38,6 +38,7 @@ final class SmokeNavidrome implements AutoCloseable {
     private volatile boolean favoriteRequestsUnavailable;
     private volatile long shortWaitSentAt;
     private volatile long successfulRetryAt;
+    private volatile int firstTrackRate;
     private int firstTrackRequests;
 
     SmokeNavidrome() throws IOException {
@@ -67,6 +68,8 @@ final class SmokeNavidrome implements AutoCloseable {
     void makeFavoritesUnavailable() { favoriteRequestsUnavailable = true; }
 
     long shortWaitNanos() { return successfulRetryAt - shortWaitSentAt; }
+
+    int firstTrackRate() { return firstTrackRate; }
 
     private void respond(InputStream input, OutputStream output) throws IOException {
         BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.US_ASCII));
@@ -107,7 +110,7 @@ final class SmokeNavidrome implements AutoCloseable {
         if (!authenticated) {
             sendXml(output, "<error code='40'/>", false);
         } else if (target[0].equals("/rest/stream.view") && supportedTrack(params.get("id"))) {
-            sendStream(output, params.get("id"), range);
+            sendStream(output, params.get("id"), range, params.getOrDefault("maxBitRate", "0"));
         } else if (target[0].equals("/rest/getStarred2.view") && favoriteRequestsUnavailable) {
             write(output, "503 Service Unavailable", "text/plain", "", new byte[0], 0);
         } else if (target[0].equals("/rest/search3.view") && SEARCH_TERM.equals(params.get("query"))) {
@@ -187,7 +190,7 @@ final class SmokeNavidrome implements AutoCloseable {
         write(output, "200 OK", "text/xml; charset=utf-8", "", response, 0);
     }
 
-    private void sendStream(OutputStream output, String id, String range) throws IOException {
+    private void sendStream(OutputStream output, String id, String range, String bitRate) throws IOException {
         if (FIRST_ID.equals(id)) {
             firstTrackRequests++;
             if (firstTrackRequests == 1) {
@@ -200,6 +203,7 @@ final class SmokeNavidrome implements AutoCloseable {
                 return;
             }
             if (firstTrackRequests == 3) successfulRetryAt = System.nanoTime();
+            firstTrackRate = Integer.parseInt(bitRate);
         }
         sendAudio(output, range);
     }

@@ -5,8 +5,10 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.BitmapDrawable;
+import android.net.ConnectivityManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.View;
@@ -119,6 +121,7 @@ public final class PlaybackSmokeTest {
                     app.onActivity(activity -> assertEquals("track-extra-" + SmokeNavidrome.ALBUM_TRACKS,
                             player.getMediaItemAt(SmokeNavidrome.ALBUM_TRACKS - 1).mediaId));
                     assertTrue("The server asked for a two-second delay", server.shortWaitNanos() >= TimeUnit.SECONDS.toNanos(2));
+                    verifyMeteredTransition(app, player, context, server);
 
                     app.onActivity(activity -> {
                         click(text(activity, "Aleatorio"));
@@ -223,6 +226,41 @@ public final class PlaybackSmokeTest {
                 await(app, "saved favorite albums", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
                 app.onActivity(activity -> click(text(activity, "Artistas")));
                 await(app, "saved favorite artists", activity -> text(activity, "Artista de prueba") != null);
+            }
+        }
+    }
+
+    private static void verifyMeteredTransition(ActivityScenario<MainActivity> app, MediaController player,
+                                                Context context, SmokeNavidrome server) throws Exception {
+        String wifi = InstrumentationRegistry.getArguments().getString("mmusicMeteredNetwork");
+        if (wifi == null || !wifi.matches("[a-zA-Z0-9._-]+")) return;
+        ConnectivityManager network = context.getSystemService(ConnectivityManager.class);
+        assertTrue("Start with an unmetered network on the test emulator", !network.isActiveNetworkMetered());
+        assertEquals(0, server.firstTrackRate());
+        DataUsage usage = new DataUsage(context);
+        try {
+            usage.setMeteredQuality(DataUsage.MeteredQuality.STANDARD);
+            usage.setEnabled(true);
+            app.onActivity(activity -> player.seekTo(4_000));
+            await(app, "playback at the chosen position", activity ->
+                    player.isPlaying() && player.getCurrentPosition() >= 4_000);
+            setTestNetworkMetered(wifi, "true");
+            await(app, "metered playback continues with the bitrate limit", activity ->
+                    network.isActiveNetworkMetered() && server.firstTrackRate() == 128
+                            && playing(player, SmokeNavidrome.FIRST_ID) && player.getCurrentPosition() >= 4_000
+                            && player.getMediaItemCount() == SmokeNavidrome.ALBUM_TRACKS);
+        } finally {
+            setTestNetworkMetered(wifi, "undefined");
+            usage.setEnabled(false);
+        }
+    }
+
+    private static void setTestNetworkMetered(String wifi, String state) throws Exception {
+        var automation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+        try (var output = new ParcelFileDescriptor.AutoCloseInputStream(
+                automation.executeShellCommand("cmd netpolicy set metered-network " + wifi + " " + state))) {
+            while (output.read() != -1) {
+                // Wait for the shell command to finish.
             }
         }
     }

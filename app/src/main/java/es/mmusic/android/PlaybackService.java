@@ -2,11 +2,16 @@ package es.mmusic.android;
 
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.LruCache;
 
 import androidx.annotation.OptIn;
 import androidx.media3.common.AudioAttributes;
@@ -67,6 +72,15 @@ public final class PlaybackService extends MediaSessionService implements Player
     private final SleepTimer sleepTimer = new SleepTimer();
     private final Runnable sleepTimerCheck = this::checkSleepTimer;
     private final Runnable persistPlaylist = this::persistPlaylist;
+    private final Runnable checkMeteredPlayback = this::updateMeteredPlayback;
+    private final LruCache<Uri, Integer> streamBitRates = new LruCache<>(8);
+    private final SharedPreferences.OnSharedPreferenceChangeListener dataSettings =
+            (preferences, key) -> scheduleMeteredCheck();
+    private final ConnectivityManager.NetworkCallback playbackNetwork = new ConnectivityManager.NetworkCallback() {
+        @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+            scheduleMeteredCheck();
+        }
+    };
     private final SettableFuture<Void> queueRestored = SettableFuture.create();
     private QueueStore queueStore;
     private ListeningHistory listeningHistory;
@@ -81,6 +95,8 @@ public final class PlaybackService extends MediaSessionService implements Player
     private long songDuration;
     private ConnectionStore store;
     private DataUsage dataUsage;
+    private ConnectivityManager connectivity;
+    private boolean watchingNetwork;
     private PlaybackArtwork artwork;
     private long startedAt, accumulated, playingSince = -1;
     private boolean reported;
@@ -100,6 +116,7 @@ public final class PlaybackService extends MediaSessionService implements Player
         super.onCreate();
         store = new ConnectionStore(this);
         dataUsage = new DataUsage(this);
+        connectivity = getSystemService(ConnectivityManager.class);
         Path localFiles = getNoBackupFilesDir().toPath();
         queueStore = new QueueStore(localFiles);
         listeningHistory = new ListeningHistory(localFiles);
@@ -191,6 +208,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                     }
                 }).build();
         activeService = this;
+        dataUsage.observeChanges(dataSettings);
         restoreQueue();
     }
 
@@ -286,6 +304,7 @@ public final class PlaybackService extends MediaSessionService implements Player
             if (!spec.uri.equals(track)) {
                 maxBitRate = dataUsage.streamBitRate();
                 track = spec.uri;
+                streamBitRates.put(track, maxBitRate);
             }
             return spec.withUri(Uri.parse(api.stream(id, maxBitRate)));
         }
@@ -293,6 +312,38 @@ public final class PlaybackService extends MediaSessionService implements Player
         @Override public Uri resolveReportedUri(Uri uri) {
             return track;
         }
+    }
+
+    private void scheduleMeteredCheck() {
+        handler.removeCallbacks(checkMeteredPlayback);
+        handler.post(checkMeteredPlayback);
+    }
+
+    private void updateMeteredPlayback() {
+        if (destroyed) return;
+        int state = player.getPlaybackState();
+        boolean active = player.getPlayWhenReady() && (state == Player.STATE_READY || state == Player.STATE_BUFFERING);
+        watchPlaybackNetwork(active && dataUsage.enabled());
+        if (!watchingNetwork || !player.isCurrentMediaItemSeekable()) return;
+
+        MediaItem current = player.getCurrentMediaItem();
+        Uri track = current == null ? null : current.requestMetadata.mediaUri;
+        if (track == null) return;
+        Integer opened = streamBitRates.get(track);
+        int limit = dataUsage.streamBitRate();
+        if (limit == 0 || opened == null || opened != 0 && opened <= limit) return;
+
+        // A new media period applies the new limit without mixing byte ranges from different encodings.
+        streamBitRates.remove(track);
+        player.stop();
+        player.prepare();
+    }
+
+    private void watchPlaybackNetwork(boolean watch) {
+        if (connectivity == null || watch == watchingNetwork) return;
+        if (watch) connectivity.registerDefaultNetworkCallback(playbackNetwork, handler);
+        else connectivity.unregisterNetworkCallback(playbackNetwork);
+        watchingNetwork = watch;
     }
 
     @Override public MediaSession onGetSession(MediaSession.ControllerInfo controllerInfo) {
@@ -342,6 +393,10 @@ public final class PlaybackService extends MediaSessionService implements Player
     }
 
     @Override public void onEvents(Player current, Player.Events events) {
+        if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
+                Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED)) {
+            scheduleMeteredCheck();
+        }
         if (song != null && events.contains(Player.EVENT_TIMELINE_CHANGED)) {
             long duration = current.getDuration();
             if (duration > 0) {
@@ -538,6 +593,8 @@ public final class PlaybackService extends MediaSessionService implements Player
 
     @Override public void onDestroy() {
         destroyed = true;
+        dataUsage.stopObservingChanges(dataSettings);
+        watchPlaybackNetwork(false);
         restoreAllowed = false;
         if (activeService == this) activeService = null;
         queueRestored.cancel(false);
