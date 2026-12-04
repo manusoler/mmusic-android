@@ -675,7 +675,11 @@ public final class MainActivity extends Activity {
     }
 
     private boolean showsAlbumGrid() {
-        return destination.section == Section.ALBUMS && gridAlbums;
+        return isAlbumCollection(destination.section) && gridAlbums;
+    }
+
+    private static boolean isAlbumCollection(Section section) {
+        return section == Section.ALBUMS || section == Section.ARTIST;
     }
 
     private ScrollKey scrollKey() {
@@ -683,7 +687,7 @@ public final class MainActivity extends Activity {
     }
 
     private ScrollKey scrollKey(Destination target) {
-        return new ScrollKey(target, target.section == Section.ALBUMS && gridAlbums,
+        return new ScrollKey(target, isAlbumCollection(target.section) && gridAlbums,
                 target.section == Section.FAVORITES ? favoriteTab : null);
     }
 
@@ -896,6 +900,14 @@ public final class MainActivity extends Activity {
             rootBody.addView(label(destination.label, 16, MUTED));
         }
         if (data.parent != null) addDetail(data.parent);
+        if (destination.section == Section.ARTIST && !data.items.isEmpty()) {
+            LinearLayout albums = line();
+            TextView heading = label("Álbumes", 18, TEXT);
+            heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            albums.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+            albums.addView(albumLayoutButton(), new LinearLayout.LayoutParams(-2, dp(48)));
+            rootBody.addView(albums);
+        }
         boolean favorites = destination.section == Section.FAVORITES;
         List<Navidrome.Item> listed = data.items;
         if (favorites) {
@@ -1337,6 +1349,7 @@ public final class MainActivity extends Activity {
         actions.add(new TrackAction("Añadir al final", () -> addToQueue(item, false)));
         actions.add(new TrackAction("Añadir a una lista", () -> openPlaylistPicker(item)));
         if (canOpenSongAlbum(item)) actions.add(new TrackAction("Ver álbum", () -> openSongAlbum(item)));
+        if (canOpenSongArtist(item)) actions.add(new TrackAction("Ver artista", () -> openSongArtist(item)));
         if (canOpenSimilarSongs(item)) {
             actions.add(new TrackAction(Section.SIMILAR.label, () -> openSimilarSongs(item.artistId, item.artist)));
         }
@@ -1354,6 +1367,15 @@ public final class MainActivity extends Activity {
 
     private void openSongAlbum(Navidrome.Item song) {
         openDetail(Section.ALBUM, song.albumId, song.album.isEmpty() ? Section.ALBUM.label : song.album);
+    }
+
+    private boolean canOpenSongArtist(Navidrome.Item song) {
+        return !song.artistId.isEmpty() && (destination.section != Section.ARTIST
+                || !song.artistId.equals(destination.id));
+    }
+
+    private void openSongArtist(Navidrome.Item song) {
+        openDetail(Section.ARTIST, song.artistId, song.artist.isEmpty() ? Section.ARTIST.label : song.artist);
     }
 
     private boolean canOpenSimilarSongs(Navidrome.Item song) {
@@ -1742,13 +1764,17 @@ public final class MainActivity extends Activity {
         filters.addView(order, new LinearLayout.LayoutParams(0, dp(44), 1));
 
         if (page != null && !page.items.isEmpty()) {
-            TextView layout = button(gridAlbums ? "Lista" : "Cuadrícula", false, this::changeAlbumLayout);
-            layout.setContentDescription(gridAlbums ? "Ver álbumes en lista" : "Ver álbumes en cuadrícula");
             LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-2, dp(44));
             placement.leftMargin = dp(8);
-            filters.addView(layout, placement);
+            filters.addView(albumLayoutButton(), placement);
         }
         rootBody.addView(filters);
+    }
+
+    private TextView albumLayoutButton() {
+        TextView layout = button(gridAlbums ? "Lista" : "Cuadrícula", false, this::changeAlbumLayout);
+        layout.setContentDescription(gridAlbums ? "Ver álbumes en lista" : "Ver álbumes en cuadrícula");
+        return layout;
     }
 
     private void showAlbumOrders(Navidrome.AlbumOrder selected) {
@@ -2417,11 +2443,10 @@ public final class MainActivity extends Activity {
                 openSongAlbum(song);
             });
         }
-        if (!song.artistId.isEmpty()
-                && (destination.section != Section.ARTIST || !destination.id.equals(song.artistId))) {
+        if (canOpenSongArtist(song)) {
             addTrackAction(content, "Ver artista", () -> {
                 dialog.dismiss();
-                openDetail(Section.ARTIST, song.artistId, song.artist.isEmpty() ? Section.ARTIST.label : song.artist);
+                openSongArtist(song);
             });
         }
         if (canOpenSimilarSongs(song)) {
@@ -2996,7 +3021,9 @@ public final class MainActivity extends Activity {
             cover.setBackground(round(SURFACE, 16));
             addView(cover, new LayoutParams(-1, dp(132)));
 
-            title = oneLine("", 16, TEXT);
+            title = label("", 16, TEXT);
+            title.setLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
             title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             title.setPadding(dp(2), dp(6), dp(2), 0);
             addView(title, new LayoutParams(-1, -2));
@@ -3008,7 +3035,9 @@ public final class MainActivity extends Activity {
         void bind(Navidrome.Item item) {
             album = item;
             title.setText(item.name);
-            artist.setText(item.artist);
+            boolean artistPage = destination.section == Section.ARTIST;
+            artist.setText(artistPage ? (item.year > 0 ? Integer.toString(item.year) : "") : item.artist);
+            artist.setVisibility(artist.length() == 0 ? View.INVISIBLE : View.VISIBLE);
             cover.bind(api, item.cover, Math.max(dp(132), getWidth()), !page.saved);
         }
 

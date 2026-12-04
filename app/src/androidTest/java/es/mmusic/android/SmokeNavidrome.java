@@ -120,8 +120,11 @@ final class SmokeNavidrome implements AutoCloseable {
             case "/rest/getAlbumList2.view" -> "<albumList2><album id='album-one' name='" + ALBUM
                     + "' artist='Artista de prueba' songCount='2'/></albumList2>";
             case "/rest/getAlbum.view" -> "album-one".equals(id) ? "<album id='album-one' name='" + ALBUM
-                    + "' artist='Artista de prueba' songCount='2'>"
+                    + "' artist='Artista de prueba' artistId='artist-one' songCount='2'>"
                     + song(FIRST_ID, FIRST, 1, false) + song(SECOND_ID, "Segunda pista", 2, false) + "</album>" : null;
+            case "/rest/getArtist.view" -> "artist-one".equals(id)
+                    ? "<artist id='artist-one' name='Artista de prueba' albumCount='1'><album id='album-one' name='"
+                    + ALBUM + "' artist='Artista de prueba' year='2021' songCount='2'/></artist>" : null;
             case "/rest/getStarred2.view" -> "<starred2>" + song(FAVORITE_ID, FAVORITE, 1, true)
                     + song(SECOND_ID, "Otra favorita", 2, true) + "</starred2>";
             default -> null;

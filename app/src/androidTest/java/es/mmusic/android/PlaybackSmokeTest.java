@@ -45,15 +45,20 @@ public final class PlaybackSmokeTest {
             Navidrome account = new Navidrome(server.url(), SmokeNavidrome.USER, SmokeNavidrome.PASSWORD);
             account.ping();
             new ConnectionStore(context).save(account, SmokeNavidrome.PASSWORD);
+            assertTrue(context.getSharedPreferences("library", Context.MODE_PRIVATE).edit().putBoolean("grid", true).commit());
 
             try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
                 await(app, "album in the catalog", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
-                app.onActivity(activity -> {
-                    AbsListView albums = (AbsListView) find(activity.getWindow().getDecorView(),
-                            view -> view instanceof AbsListView && view.isShown());
-                    assertNotNull(albums);
-                    assertTrue(albums.performItemClick(albums.getChildAt(0), 0, albums.getItemIdAtPosition(0)));
-                });
+                app.onActivity(PlaybackSmokeTest::openFirstAlbum);
+                await(app, "artist link in the album", activity -> described(activity, "Ver artista Artista de prueba") != null);
+                app.onActivity(activity -> click(described(activity, "Ver artista Artista de prueba")));
+                await(app, "artist album grid", activity -> text(activity, "2021") != null);
+                app.onActivity(activity -> click(described(activity, "Ver álbumes en lista")));
+                await(app, "artist albums in list mode", activity -> described(activity, "Ver álbumes en cuadrícula") != null
+                        && text(activity, SmokeNavidrome.ALBUM) != null);
+                app.onActivity(activity -> click(described(activity, "Ver álbumes en cuadrícula")));
+                await(app, "restored grid with album year", activity -> text(activity, "2021") != null);
+                app.onActivity(PlaybackSmokeTest::openFirstAlbum);
                 await(app, "track in the album", activity -> text(activity, SmokeNavidrome.FIRST) != null);
                 app.onActivity(activity -> click(text(activity, "Reproducir")));
 
@@ -128,6 +133,13 @@ public final class PlaybackSmokeTest {
     private static void click(View view) {
         assertNotNull(view);
         assertTrue(view.isEnabled() && view.performClick());
+    }
+
+    private static void openFirstAlbum(MainActivity activity) {
+        AbsListView albums = (AbsListView) find(activity.getWindow().getDecorView(),
+                view -> view instanceof AbsListView && view.isShown());
+        assertNotNull(albums);
+        assertTrue(albums.performItemClick(albums.getChildAt(0), 0, albums.getItemIdAtPosition(0)));
     }
 
     private static View text(MainActivity activity, String value) {
