@@ -1355,8 +1355,9 @@ public final class MainActivity extends Activity {
     }
 
     private void bindFavorite(ImageButton button, Navidrome.Item item) {
+        String name = item.name.isEmpty() ? "" : item.name + " ";
         updateIcon(button, item.starred ? R.drawable.ic_favorite_filled : R.drawable.ic_favorites,
-                item.starred ? "Quitar de favoritas" : "Añadir a favoritas");
+                item.starred ? "Quitar " + name + "de favoritas" : "Añadir " + name + "a favoritas");
         button.setImageTintList(item.starred ? ACTIVE_FAVORITE_TINT : FAVORITE_TINT);
         button.setEnabled(!changingFavorites.contains(new FavoriteKey(item.kind, item.id)));
     }
