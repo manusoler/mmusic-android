@@ -242,6 +242,9 @@ public final class MainActivity extends Activity {
     private boolean keyboardShown;
     // The big Buscar title: it gives way to results while the keyboard takes half the screen.
     private TextView searchHeading;
+    // The top bar names the page once its own big title has scrolled away (only on pages reached with Back).
+    private TextView brandLabel, pageHeading;
+    private String brandName;
     private LinearLayout playerHeader, trackSummary, transport;
     private boolean compactPlayer, stackedPlayerHeader;
     private AlbumArtwork.CoverView playerCover;
@@ -1307,6 +1310,7 @@ public final class MainActivity extends Activity {
                     : results.getPaddingTop() - results.getChildAt(0).getTop();
             float shift = -Math.max(0, Math.min(hidden, height));
             if (header.getTranslationY() != shift) header.setTranslationY(shift);
+            updateBrand();
         };
         // The list cannot honour a saved position until it knows the header height, so restore it here.
         Scroll saved = positions.get(scrollKey());
@@ -1384,6 +1388,20 @@ public final class MainActivity extends Activity {
             return false;
         };
         observer.addOnPreDrawListener(guard[0]);
+    }
+
+    private void updateBrand() {
+        if (brandLabel == null) return;
+        boolean named = false;
+        if (brandName != null && pageHeading != null && pageHeading.isAttachedToWindow()) {
+            int[] heading = new int[2];
+            int[] bar = new int[2];
+            pageHeading.getLocationInWindow(heading);
+            brandLabel.getLocationInWindow(bar);
+            named = heading[1] + pageHeading.getHeight() / 2 < bar[1] + brandLabel.getHeight();
+        }
+        CharSequence text = named ? brandName : "MMusic";
+        if (!TextUtils.equals(brandLabel.getText(), text)) brandLabel.setText(text);
     }
 
     private ListView makeCatalogList() {
@@ -1924,10 +1942,11 @@ public final class MainActivity extends Activity {
         boolean detail = destination.section == Section.ALBUM || destination.section == Section.ARTIST
                 || destination.section == Section.PLAYLIST;
         LinearLayout header = line();
-        if (detail || !history.isEmpty() && (destination.section == Section.SEARCH
+        boolean nested = detail || !history.isEmpty() && (destination.section == Section.SEARCH
                 || destination.section == Section.DISCOVERY || destination.section == Section.GENRES
                 || destination.section == Section.SIMILAR
-                || destination.section == Section.PLAYLIST_PICKER)) {
+                || destination.section == Section.PLAYLIST_PICKER);
+        if (nested) {
             header.addView(iconButton(R.drawable.ic_back, "Volver", this::onBackPressed), new LinearLayout.LayoutParams(dp(48), dp(48)));
         } else {
             ImageView logo = new ImageView(this);
@@ -1936,6 +1955,9 @@ public final class MainActivity extends Activity {
         }
         TextView brand = label("MMusic", 17, TEXT);
         brand.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        brand.setSingleLine(true);
+        brand.setEllipsize(TextUtils.TruncateAt.END);
+        brandLabel = brand;
         brand.setPadding(dp(9), 0, 0, 0);
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
         if (destination.section != Section.SEARCH) {
@@ -1988,6 +2010,8 @@ public final class MainActivity extends Activity {
         // Screen readers can jump between headings to find their way around a page.
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
         searchHeading = destination.section == Section.SEARCH ? heading : null;
+        pageHeading = heading;
+        brandName = nested ? title : null;
         if (searchHeading != null && keyboardShown) searchHeading.setVisibility(View.GONE);
         if (destination.section == Section.ALBUMS || destination.section == Section.DISCOVERY
                 || destination.section == Section.SIMILAR) {
