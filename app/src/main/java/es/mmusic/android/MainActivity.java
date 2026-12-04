@@ -2134,7 +2134,7 @@ public final class MainActivity extends Activity {
                     () -> requestSearch(query.getText().toString(), filter, true));
             choice.setTextSize(13);
             choice.setPadding(dp(2), 0, dp(2), 0);
-            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(46), 1);
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(48), 1);
             if (searchFilters.getChildCount() != 0) placement.leftMargin = dp(4);
             searchFilters.addView(choice, placement);
         }
@@ -2373,7 +2373,7 @@ public final class MainActivity extends Activity {
         form.addView(status);
         form.addView(connect, new LinearLayout.LayoutParams(-1, dp(50)));
         if (api != null) {
-            LinearLayout.LayoutParams cancel = new LinearLayout.LayoutParams(-1, dp(46));
+            LinearLayout.LayoutParams cancel = new LinearLayout.LayoutParams(-1, dp(48));
             cancel.topMargin = dp(8);
             form.addView(button("Volver al catálogo", false, () -> {
                 if (!connecting) navigate(destination, true);
@@ -2535,7 +2535,8 @@ public final class MainActivity extends Activity {
                 }
             }
         });
-        seekPanel.addView(seek, new LinearLayout.LayoutParams(-1, dp(40)));
+        // A 48 dp touch band around the thin track, as for any other control.
+        seekPanel.addView(seek, new LinearLayout.LayoutParams(-1, dp(48)));
         // Elapsed and total time sit under the ends of the track they describe.
         LinearLayout times = line();
         times.setPadding(seek.getPaddingLeft(), 0, seek.getPaddingRight(), 0);
@@ -2545,7 +2546,7 @@ public final class MainActivity extends Activity {
         times.addView(elapsed, new LinearLayout.LayoutParams(0, -2, 1));
         times.addView(time, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout.LayoutParams timesPlacement = new LinearLayout.LayoutParams(-1, -2);
-        timesPlacement.topMargin = -dp(6);
+        timesPlacement.topMargin = -dp(10);
         seekPanel.addView(times, timesPlacement);
         displayedTimerMinutes = 0;
         sleepTimerToggle = button("Temporizador", false, this::showSleepTimer);
@@ -3399,7 +3400,7 @@ public final class MainActivity extends Activity {
         caption.setGravity(Gravity.CENTER);
         caption.setPadding(dp(12), dp(12), dp(12), dp(12));
         box.addView(caption);
-        if (retry != null) box.addView(button("Reintentar", false, retry), new LinearLayout.LayoutParams(-2, dp(46)));
+        if (retry != null) box.addView(button("Reintentar", false, retry), new LinearLayout.LayoutParams(-2, dp(48)));
         listArea.addView(box, new LinearLayout.LayoutParams(-1, 0, 1));
     }
 
@@ -3547,7 +3548,7 @@ public final class MainActivity extends Activity {
             // The same menu as a long press, for people who do not know the gesture.
             more = iconButton(R.drawable.ic_more, "Más opciones", () -> showTrackOptions(item));
             more.setFocusable(false);
-            addView(more, new LayoutParams(dp(44), dp(48)));
+            addView(more, new LayoutParams(dp(48), dp(48)));
         }
 
         void bind(Navidrome.Item data, String group, int place) {
