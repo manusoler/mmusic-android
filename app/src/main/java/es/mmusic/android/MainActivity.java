@@ -1871,7 +1871,7 @@ public final class MainActivity extends Activity {
     }
 
     private TextView albumLayoutButton() {
-        TextView layout = button(gridAlbums ? "Lista" : "Cuadrícula", false, this::changeAlbumLayout);
+        TextView layout = button(gridAlbums ? "Ver lista" : "Ver cuadrícula", false, this::changeAlbumLayout);
         layout.setContentDescription(gridAlbums ? "Ver álbumes en lista" : "Ver álbumes en cuadrícula");
         return layout;
     }
