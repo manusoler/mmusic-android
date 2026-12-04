@@ -3584,6 +3584,8 @@ public final class MainActivity extends Activity {
         final TextView tag, title, caption, trailing;
         final ImageButton favorite, more;
         final AlbumArtwork.CoverView cover;
+        // With large text a one-line title leaves room for only a few letters beside the buttons.
+        final boolean largeText = getResources().getConfiguration().fontScale >= 1.3f;
         Navidrome.Item item;
 
         Row() {
@@ -3604,6 +3606,10 @@ public final class MainActivity extends Activity {
             labels.setPadding(dp(11), 0, dp(2), 0);
             title = oneLine("", 16, TEXT);
             caption = oneLine("", 13, MUTED);
+            if (largeText) {
+                title.setSingleLine(false);
+                title.setMaxLines(2);
+            }
             labels.addView(title);
             labels.addView(caption);
             addView(labels, new LayoutParams(0, -2, 1));
@@ -3664,8 +3670,14 @@ public final class MainActivity extends Activity {
                     description += (description.isEmpty() ? "" : "  ·  ") + data.album;
                 }
                 if (mixed) description = "Canción" + (description.isEmpty() ? "" : "  ·  " + description);
+                String duration = data.seconds > 0 ? formatTime(data.seconds) : "";
+                // With large text the duration moves under the title so the title keeps the width.
+                if (largeText && !duration.isEmpty()) {
+                    description = duration + (description.isEmpty() ? "" : "  ·  " + description);
+                    duration = "";
+                }
                 caption.setText(description);
-                trailing.setText(data.seconds > 0 ? formatTime(data.seconds) : "");
+                trailing.setText(duration);
                 trailing.setTextSize(12);
             } else {
                 boolean artist = data.kind == Navidrome.Kind.ARTIST;
@@ -3693,6 +3705,7 @@ public final class MainActivity extends Activity {
             more.setVisibility(song ? View.VISIBLE : View.GONE);
             if (song) updateIcon(more, R.drawable.ic_more, "Más opciones de " + data.name);
             caption.setVisibility(caption.length() == 0 ? View.GONE : View.VISIBLE);
+            trailing.setVisibility(trailing.length() == 0 ? View.GONE : View.VISIBLE);
         }
     }
 
