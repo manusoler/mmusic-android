@@ -171,6 +171,20 @@ public final class MMusicApiSmoke {
         expectXmlError("<subsonic-response status='failed'><error code='40'/></subsonic-response>", "contraseña");
         expectXmlError("<!DOCTYPE x [<!ENTITY file SYSTEM 'file:///etc/hostname'>]><subsonic-response status='ok'>&file;</subsonic-response>", "formato");
         expectXmlError("<html/>", "formato");
+        StringBuilder crowded = new StringBuilder("<subsonic-response status='ok'><albumList2>");
+        for (int i = 0; i <= Navidrome.MAX_RESPONSE_ITEMS; i++) crowded.append("<album id='").append(i).append("'/>");
+        try {
+            Navidrome.parse(bytes(crowded.append("</albumList2></subsonic-response>").toString()), "albumList2");
+            throw new AssertionError("unbounded item list accepted");
+        } catch (Navidrome.ApiException expected) {
+            require(expected.getMessage().contains("demasiado grande"), expected.getMessage());
+        }
+        try {
+            Navidrome.parse(endless(), "albumList2");
+            throw new AssertionError("endless response accepted");
+        } catch (Navidrome.ApiException expected) {
+            require(expected.getMessage().contains("demasiado grande"), expected.getMessage());
+        }
         System.out.println("OK — authentication, proxy URL, artist and album navigation, disc groups, search, favorites, playlists, full ranking, scrobble and invalid XML.");
     }
 
@@ -339,6 +353,19 @@ public final class MMusicApiSmoke {
         } catch (Navidrome.ApiException expected) {
             require(expected.getMessage().contains(message), expected.getMessage());
         }
+    }
+
+    private static java.io.InputStream endless() {
+        byte[] head = "<subsonic-response status='ok'><albumList2>".getBytes(StandardCharsets.UTF_8);
+        byte[] filler = "<!-- padding -->".getBytes(StandardCharsets.UTF_8);
+        return new java.io.InputStream() {
+            long position;
+
+            @Override public int read() {
+                long index = position++;
+                return index < head.length ? head[(int) index] : filler[(int) ((index - head.length) % filler.length)];
+            }
+        };
     }
 
     private static ByteArrayInputStream bytes(String value) {

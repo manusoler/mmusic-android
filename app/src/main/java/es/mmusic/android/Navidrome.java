@@ -29,6 +29,10 @@ import org.xml.sax.ext.DefaultHandler2;
 final class Navidrome {
     static final int ALBUM_PAGE = 60;
     static final int DISCOVERY_SIZE = 40;
+    // Far above any real library response, low enough that a hostile or broken server cannot exhaust memory.
+    static final int MAX_RESPONSE_BYTES = 32 * 1_024 * 1_024;
+    static final int MAX_RESPONSE_ITEMS = 50_000;
+    private static final String TOO_LARGE = "La respuesta del servidor es demasiado grande.";
     // Enough pages for very large libraries even when the server caps each page at 100 songs.
     private static final int RANK_MAX_PAGES = 1_000;
     private static final int RANK_PAGE = 250;
@@ -450,7 +454,7 @@ final class Navidrome {
             reader.setProperty("http://xml.org/sax/properties/lexical-handler", handler);
             reader.setContentHandler(handler);
             reader.setErrorHandler(handler);
-            reader.parse(new org.xml.sax.InputSource(input));
+            reader.parse(new org.xml.sax.InputSource(new Bounded(input)));
         } catch (SAXException e) {
             if (e.getCause() instanceof IOException) throw (IOException) e.getCause();
             throw new ApiException("La respuesta del servidor no tiene el formato Subsonic.", e);
@@ -466,6 +470,31 @@ final class Navidrome {
             throw new ApiException("Faltan datos en la respuesta del servidor.");
         }
         return handler.result;
+    }
+
+    private static final class Bounded extends java.io.FilterInputStream {
+        private long remaining = MAX_RESPONSE_BYTES;
+
+        Bounded(InputStream input) {
+            super(input);
+        }
+
+        @Override public int read() throws IOException {
+            int value = super.read();
+            if (value >= 0) consume(1);
+            return value;
+        }
+
+        @Override public int read(byte[] buffer, int offset, int length) throws IOException {
+            int count = super.read(buffer, offset, length);
+            if (count > 0) consume(count);
+            return count;
+        }
+
+        private void consume(int count) throws ApiException {
+            remaining -= count;
+            if (remaining < 0) throw new ApiException(TOO_LARGE);
+        }
     }
 
     private static final class Response extends DefaultHandler2 {
@@ -542,6 +571,7 @@ final class Navidrome {
                                 result.items.size()));
                         newArtistGroup = false;
                     }
+                    if (result.items.size() >= MAX_RESPONSE_ITEMS) throw new SAXException(new ApiException(TOO_LARGE));
                     result.items.add(new Item(kind, a));
                 }
             }
