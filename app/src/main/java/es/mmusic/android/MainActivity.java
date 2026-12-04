@@ -926,7 +926,7 @@ public final class MainActivity extends Activity {
                 load(LoadMode.FIRST_PAGE);
                 updatePreviewNotice();
             });
-            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(44));
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(48));
             placement.topMargin = dp(6);
             rootBody.addView(previewNotice, placement);
             updatePreviewNotice();
@@ -1222,7 +1222,7 @@ public final class MainActivity extends Activity {
     private void addPagination() {
         nearListEnd = false;
         moreButton = button("Cargar más", false, this::loadMore);
-        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(44));
+        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(48));
         placement.topMargin = dp(4);
         listArea.addView(moreButton, placement);
         updateMore();
@@ -1286,7 +1286,7 @@ public final class MainActivity extends Activity {
             artistLink.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             artistLink.setMaxLines(2);
             artistLink.setEllipsize(TextUtils.TruncateAt.END);
-            artistLink.setMinHeight(dp(44));
+            artistLink.setMinHeight(dp(48));
             text.addView(artistLink, new LinearLayout.LayoutParams(-1, -2));
         } else if (!subtitle.isEmpty()) {
             text.addView(label(subtitle, 18, TEXT));
@@ -1688,7 +1688,7 @@ public final class MainActivity extends Activity {
                     if (query.isAttachedToWindow()) getSystemService(InputMethodManager.class)
                             .showSoftInput(query, InputMethodManager.SHOW_IMPLICIT);
                 });
-            }), new LinearLayout.LayoutParams(-2, dp(44)));
+            }), new LinearLayout.LayoutParams(-2, dp(48)));
         }
         header.addView(iconButton(R.drawable.ic_settings, "Ajustes", this::showSettings),
                 new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -1734,7 +1734,7 @@ public final class MainActivity extends Activity {
                 boolean discovery = destination.section == Section.DISCOVERY;
                 libraryHeading.addView(button(discovery ? "Otra selección" : "Al azar", false,
                         discovery ? this::refreshCurrentPage : this::openDiscovery),
-                        new LinearLayout.LayoutParams(-2, dp(44)));
+                        new LinearLayout.LayoutParams(-2, dp(48)));
             }
             rootBody.addView(libraryHeading);
         } else if (destination.section == Section.PLAYLISTS || refreshableTrackList(destination.section)) {
@@ -1755,7 +1755,7 @@ public final class MainActivity extends Activity {
             artistHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
             TextView index = button("A–Z", false, this::showArtistIndex);
             index.setContentDescription("Índice de artistas");
-            artistHeading.addView(index, new LinearLayout.LayoutParams(-2, dp(44)));
+            artistHeading.addView(index, new LinearLayout.LayoutParams(-2, dp(48)));
             rootBody.addView(artistHeading);
         } else {
             rootBody.addView(heading);
@@ -1779,10 +1779,10 @@ public final class MainActivity extends Activity {
             choose.setSingleLine(true);
             choose.setEllipsize(TextUtils.TruncateAt.END);
             choose.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-            rootBody.addView(choose, new LinearLayout.LayoutParams(-1, dp(44)));
+            rootBody.addView(choose, new LinearLayout.LayoutParams(-1, dp(48)));
         } else if (destination.section == Section.GENRES) {
             rootBody.addView(button("Todos los géneros", false, () -> chooseGenre("")),
-                    new LinearLayout.LayoutParams(-1, dp(44)));
+                    new LinearLayout.LayoutParams(-1, dp(48)));
         }
         if (destination.section == Section.ALBUMS) addLibraryControls();
 
@@ -1819,8 +1819,8 @@ public final class MainActivity extends Activity {
             if (recent) select(Section.RANK);
         });
         ranking.setSelected(!recent);
-        filters.addView(ranking, new LinearLayout.LayoutParams(0, dp(44), 1));
-        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(44), 1);
+        filters.addView(ranking, new LinearLayout.LayoutParams(0, dp(48), 1));
+        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(48), 1);
         placement.leftMargin = dp(6);
         TextView history = button("Recientes en este móvil", recent, () -> {
             if (!recent) select(Section.HISTORY);
@@ -1860,10 +1860,10 @@ public final class MainActivity extends Activity {
         order.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         order.setSingleLine(true);
         order.setEllipsize(TextUtils.TruncateAt.END);
-        filters.addView(order, new LinearLayout.LayoutParams(0, dp(44), 1));
+        filters.addView(order, new LinearLayout.LayoutParams(0, dp(48), 1));
 
         if (page != null && !page.items.isEmpty()) {
-            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-2, dp(44));
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-2, dp(48));
             placement.leftMargin = dp(8);
             filters.addView(albumLayoutButton(), placement);
         }
@@ -3458,6 +3458,7 @@ public final class MainActivity extends Activity {
         view.setGravity(Gravity.CENTER);
         view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         view.setPadding(dp(10), 0, dp(10), 0);
+        view.setMinWidth(dp(48));
         view.setBackground(touch(primary ? ACCENT : SURFACE, 9));
         view.setOnClickListener(v -> click.run());
         view.setFocusable(true);
