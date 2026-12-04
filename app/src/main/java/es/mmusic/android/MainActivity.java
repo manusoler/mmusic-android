@@ -645,6 +645,11 @@ public final class MainActivity extends Activity {
 
     private void navigate(Destination target, boolean allowCache) {
         rememberScroll();
+        // A new page needs the room: an expanded player would leave it only a few rows.
+        if (expanded && destination != null && !target.equals(destination)) {
+            expanded = false;
+            updatePlayer();
+        }
         if (destination != null && !target.equals(destination)) trackFilterQuery = "";
         cancelLoad();
         pageLoadFailed = false;
