@@ -3184,6 +3184,8 @@ public final class MainActivity extends Activity {
         root = column();
         root.setBackgroundColor(BACKGROUND);
         root.setFocusableInTouchMode(true);
+        // The root only holds focus so no field grabs it on its own; it is not a control worth highlighting.
+        root.setDefaultFocusHighlightEnabled(false);
         root.setPadding(dp(16), 0, dp(16), 0);
         navigationBar = null;
         if (Build.VERSION.SDK_INT >= 30) {
