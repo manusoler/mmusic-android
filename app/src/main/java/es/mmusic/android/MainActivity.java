@@ -2079,8 +2079,12 @@ public final class MainActivity extends Activity {
             android.graphics.Paint paint = new android.graphics.Paint();
             for (int i = 0; i < tabs.getChildCount(); i++) {
                 TextView caption = (TextView) ((LinearLayout) tabs.getChildAt(i)).getChildAt(1);
-                int available = caption.getWidth() - caption.getTotalPaddingLeft() - caption.getTotalPaddingRight();
+                // Leave a small gap so neighbouring labels never read as one («Favoritas Más oídas»).
+                int available = caption.getWidth() - caption.getTotalPaddingLeft() - caption.getTotalPaddingRight() - dp(6);
                 paint.set(caption.getPaint());
+                // The active tab is bold, so measure every label as bold.
+                paint.setFakeBoldText(false);
+                paint.setTypeface(Typeface.DEFAULT_BOLD);
                 paint.setTextSize(preferred);
                 float needed = paint.measureText(caption.getText().toString());
                 if (available > 0 && needed > available) size = Math.min(size, preferred * available / needed);
