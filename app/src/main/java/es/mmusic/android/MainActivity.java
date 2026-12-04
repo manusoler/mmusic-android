@@ -1016,8 +1016,8 @@ public final class MainActivity extends Activity {
             LinearLayout actions = line();
             actions.setPadding(0, dp(12), 0, dp(8));
             playButton = button("Reproducir", true, () -> play(filterable ? rows.items : playable, 0, false));
-            actions.addView(playButton, new LinearLayout.LayoutParams(0, dp(48), 1));
-            LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, dp(48), 1);
+            actions.addView(playButton, new LinearLayout.LayoutParams(0, -1, 1));
+            LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, -1, 1);
             second.leftMargin = dp(8);
             shuffleButton = button("Aleatorio", false, () -> play(filterable ? rows.items : playable, 0, true));
             actions.addView(shuffleButton, second);
@@ -2213,7 +2213,7 @@ public final class MainActivity extends Activity {
                     () -> requestSearch(query.getText().toString(), filter, true));
             choice.setTextSize(13);
             choice.setPadding(dp(2), 0, dp(2), 0);
-            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(48), 1);
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, -1, 1);
             if (searchFilters.getChildCount() != 0) placement.leftMargin = dp(4);
             searchFilters.addView(choice, placement);
         }
@@ -3178,9 +3178,9 @@ public final class MainActivity extends Activity {
         LinearLayout actions = line();
         actions.setPadding(0, dp(12), 0, 0);
         TextView current = button("Pista actual", false, () -> {});
-        actions.addView(current, new LinearLayout.LayoutParams(0, dp(48), 1));
+        actions.addView(current, new LinearLayout.LayoutParams(0, -1, 1));
         queueSaveButton = button("Guardar lista", false, () -> showSaveQueuePlaylist(player));
-        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, dp(48), 1);
+        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, -1, 1);
         second.leftMargin = dp(8);
         actions.addView(queueSaveButton, second);
         header.addView(actions, new LinearLayout.LayoutParams(-1, -2));
@@ -3890,6 +3890,8 @@ public final class MainActivity extends Activity {
         view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         view.setPadding(dp(10), 0, dp(10), 0);
         view.setMinWidth(dp(48));
+        // Large fonts wrap labels to two lines; buttons sized by their row may then grow past 48 dp.
+        view.setMinHeight(dp(48));
         GradientDrawable fill = new GradientDrawable();
         fill.setCornerRadius(dp(9));
         fill.setColor(new ColorStateList(BUTTON_STATES, new int[] {SURFACE, SELECTED_FILL, primary ? ACCENT : SURFACE}));
