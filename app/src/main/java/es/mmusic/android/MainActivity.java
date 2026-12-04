@@ -46,6 +46,7 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.PopupWindow;
 import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -265,6 +266,9 @@ public final class MainActivity extends Activity {
         if (queueUndo != null) queueUndo.setVisibility(View.INVISIBLE);
     };
     private AlertDialog httpWarning;
+    private PopupWindow favoriteUndo;
+    private final Runnable hideFavoriteUndo = this::dismissFavoriteUndo;
+    private final ViewTreeObserver.OnGlobalLayoutListener placeFavoriteUndo = this::placeFavoriteUndo;
     private QueueRows queueRows;
     private AlertDialog trackDialog;
     private LyricsRows lyricsRows;
@@ -466,6 +470,7 @@ public final class MainActivity extends Activity {
         started = false;
         artwork.setVisible(false);
         updateArtworkPolicy();
+        dismissFavoriteUndo();
         if (queueDialog != null) queueDialog.dismiss();
         if (trackDialog != null) trackDialog.dismiss();
         cancelTrackLookup();
@@ -654,6 +659,8 @@ public final class MainActivity extends Activity {
     }
 
     private void navigate(Destination target, boolean allowCache) {
+        // An offer to restore a favorite only makes sense next to the list it vanished from.
+        if (target.section != Section.FAVORITES) dismissFavoriteUndo();
         quietRefresh = null;
         rememberScroll();
         // A new page needs the room: an expanded player would leave it only a few rows.
@@ -1517,10 +1524,64 @@ public final class MainActivity extends Activity {
                         if (cached != page) reflectFavorite(cached, item, enable);
                     }
                     updateFavoritePage(item, enable);
+                    if (!enable && !setup && destination.section == Section.FAVORITES) offerFavoriteUndo(item);
                 }
                 redrawFavorites();
             });
         });
+    }
+
+    // The row vanishes from Favoritas at once, so a mistaken tap can be taken back for a few seconds.
+    private void offerFavoriteUndo(Navidrome.Item item) {
+        dismissFavoriteUndo();
+        LinearLayout bar = line();
+        bar.setPadding(dp(14), dp(4), dp(4), dp(4));
+        bar.setBackground(round(SURFACE, 12));
+        bar.setElevation(dp(6));
+        String name = item.name.isEmpty() ? "" : " " + item.name;
+        TextView removed = label("Quitada de favoritas:" + name, 14, TEXT);
+        removed.setMaxLines(2);
+        removed.setEllipsize(TextUtils.TruncateAt.END);
+        bar.addView(removed, new LinearLayout.LayoutParams(0, -2, 1));
+        bar.addView(button("Deshacer", false, () -> {
+            dismissFavoriteUndo();
+            if (!item.starred) changeFavorite(item);
+        }), new LinearLayout.LayoutParams(-2, -2));
+        View decor = getWindow().getDecorView();
+        int width = Math.min(decor.getWidth() - dp(32), dp(480));
+        PopupWindow popup = new PopupWindow(bar, width, -2, false);
+        popup.setTouchable(true);
+        popup.setOutsideTouchable(false);
+        popup.showAtLocation(decor, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, undoOffset());
+        favoriteUndo = popup;
+        // The page is rebuilt right after the removal, so the bottom bars only get their place on a later layout.
+        decor.getViewTreeObserver().addOnGlobalLayoutListener(placeFavoriteUndo);
+        bar.announceForAccessibility(removed.getText() + ". Deshacer disponible");
+        main.postDelayed(hideFavoriteUndo, 8_000);
+    }
+
+    // Sit above whatever holds the bottom of the screen: the player or the section tabs.
+    private int undoOffset() {
+        View decor = getWindow().getDecorView();
+        int above = decor.getHeight();
+        for (View edge : new View[] {playerPanel, navigationBar}) {
+            if (edge == null || edge.getVisibility() != View.VISIBLE || edge.getHeight() == 0) continue;
+            int[] at = new int[2];
+            edge.getLocationInWindow(at);
+            if (at[1] > 0) above = Math.min(above, at[1]);
+        }
+        return decor.getHeight() - above + dp(8);
+    }
+
+    private void placeFavoriteUndo() {
+        if (favoriteUndo != null && favoriteUndo.isShowing()) favoriteUndo.update(0, undoOffset(), -1, -1);
+    }
+
+    private void dismissFavoriteUndo() {
+        main.removeCallbacks(hideFavoriteUndo);
+        getWindow().getDecorView().getViewTreeObserver().removeOnGlobalLayoutListener(placeFavoriteUndo);
+        if (favoriteUndo != null) favoriteUndo.dismiss();
+        favoriteUndo = null;
     }
 
     private void redrawFavorites() {
