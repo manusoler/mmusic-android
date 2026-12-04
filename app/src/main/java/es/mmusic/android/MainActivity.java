@@ -3784,7 +3784,13 @@ public final class MainActivity extends Activity {
                 String duration = data.seconds > 0 ? formatTime(data.seconds) : "";
                 // With large text the duration moves under the title so the title keeps the width.
                 if (largeText && !duration.isEmpty()) {
-                    description = duration + (description.isEmpty() ? "" : "  ·  " + description);
+                    // The ranking's own figure goes first, where the narrow line cannot cut it off.
+                    if (destination.section == Section.RANK) {
+                        String plays = data.plays + (data.plays == 1 ? " vez" : " veces");
+                        description = plays + "  ·  " + duration + (data.artist.isEmpty() ? "" : "  ·  " + data.artist);
+                    } else {
+                        description = duration + (description.isEmpty() ? "" : "  ·  " + description);
+                    }
                     duration = "";
                 }
                 caption.setText(description);
