@@ -28,6 +28,7 @@ import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
 import androidx.media3.session.SessionCommand;
+import androidx.media3.session.SessionError;
 import androidx.media3.session.SessionResult;
 
 import com.google.common.util.concurrent.Futures;
@@ -159,7 +160,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                             return MediaSession.Callback.super.onCustomCommand(session, controller, command, args);
                         }
                         if (!getPackageName().equals(controller.getPackageName())) {
-                            return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED));
+                            return Futures.immediateFuture(new SessionResult(SessionError.ERROR_PERMISSION_DENIED));
                         }
                         if (SET_SLEEP_TIMER.equals(command)) {
                             return Futures.immediateFuture(setSleepTimer(args.getInt(TIMER_MINUTES, -1)));
@@ -191,7 +192,7 @@ public final class PlaybackService extends MediaSessionService implements Player
     private SessionResult setSleepTimer(int minutes) {
         if (minutes < 0 || minutes > SleepTimer.MAX_MINUTES
                 || (minutes > 0 && player.getCurrentMediaItem() == null)) {
-            return new SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE);
+            return new SessionResult(SessionError.ERROR_BAD_VALUE);
         }
         sleepTimer.set(minutes, SystemClock.elapsedRealtime());
         publishSleepTimer();
@@ -228,7 +229,7 @@ public final class PlaybackService extends MediaSessionService implements Player
         Uri currentUri = current == null ? null : current.requestMetadata.mediaUri;
         if (id == null || id.isEmpty() || account == null
                 || (currentUri != null && !account.equals(currentUri.getAuthority()))) {
-            return new SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE);
+            return new SessionResult(SessionError.ERROR_BAD_VALUE);
         }
         MediaItem track = MusicTrack.resolve(MusicTrack.item(account, id, args.getString("title", ""),
                 args.getString("artist", ""), args.getString("album", ""), args.getString("cover", "")));
@@ -247,11 +248,11 @@ public final class PlaybackService extends MediaSessionService implements Player
         int track = args.getInt("index", C.INDEX_UNSET);
         int current = player.getCurrentMediaItemIndex();
         if (track < 0 || track >= player.getMediaItemCount() || current < 0 || track == current) {
-            return new SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE);
+            return new SessionResult(SessionError.ERROR_BAD_VALUE);
         }
         Uri uri = player.getMediaItemAt(track).requestMetadata.mediaUri;
         if (uri == null || !uri.toString().equals(args.getString("track"))) {
-            return new SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE);
+            return new SessionResult(SessionError.ERROR_BAD_VALUE);
         }
         boolean shuffle = player.getShuffleModeEnabled();
         Timeline timeline = player.getCurrentTimeline();
