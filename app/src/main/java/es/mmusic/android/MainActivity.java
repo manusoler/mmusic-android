@@ -3693,8 +3693,9 @@ public final class MainActivity extends Activity {
                 // Inside an album the header already names its artist; only other artists (compilations) need a line.
                 String description = album && page.parent != null && data.artist.equals(page.parent.artist) ? "" : data.artist;
                 if (destination.section == Section.RANK) {
-                    description = data.plays + (data.plays == 1 ? " reproducción" : " reproducciones")
-                            + (description.isEmpty() ? "" : "  ·  " + description);
+                    // The artist first: a long play count would push it out of the line.
+                    String plays = data.plays + (data.plays == 1 ? " vez" : " veces");
+                    description = description.isEmpty() ? plays : description + "  ·  " + plays;
                 } else if (!album && !data.album.isEmpty()) {
                     description += (description.isEmpty() ? "" : "  ·  ") + data.album;
                 }
