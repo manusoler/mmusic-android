@@ -1962,14 +1962,33 @@ public final class MainActivity extends Activity {
     private void showArtistIndex() {
         ArtistIndex index = page.artistIndex;
         AbsListView artists = list;
-        new AlertDialog.Builder(this).setTitle("Índice de artistas")
-                .setItems(index.sections(), (dialog, section) -> {
-                    if (list == artists && artists != null) {
-                        artists.setSelectionFromTop(index.firstPosition(section), 0);
-                    }
-                })
-                .setNegativeButton("Cerrar", null)
-                .show();
+        // Every letter at a glance, rather than a list of single letters that has to be scrolled.
+        android.widget.GridLayout letters = new android.widget.GridLayout(this);
+        letters.setColumnCount(5);
+        letters.setPadding(dp(20), dp(8), dp(20), 0);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(letters);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Índice de artistas").setView(scroll)
+                .setNegativeButton("Cerrar", null).create();
+        String[] sections = index.sections();
+        for (int i = 0; i < sections.length; i++) {
+            int section = i;
+            TextView letter = button(sections[i], false, () -> {
+                dialog.dismiss();
+                if (list == artists && artists != null) {
+                    artists.setSelectionFromTop(index.firstPosition(section), 0);
+                }
+            });
+            letter.setContentDescription("Artistas por " + sections[i]);
+            android.widget.GridLayout.LayoutParams cell = new android.widget.GridLayout.LayoutParams(
+                    android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED),
+                    android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f));
+            cell.width = 0;
+            cell.height = dp(48);
+            cell.setMargins(dp(3), dp(3), dp(3), dp(3));
+            letters.addView(letter, cell);
+        }
+        dialog.show();
     }
 
     private void addHistoryControls() {
