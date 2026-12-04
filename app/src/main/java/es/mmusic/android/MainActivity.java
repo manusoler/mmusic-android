@@ -291,7 +291,7 @@ public final class MainActivity extends Activity {
         disconnects.allowCoreThreadTimeOut(true);
         Object retained = getLastNonConfigurationInstance();
         memory = retained instanceof CatalogMemory savedMemory ? savedMemory
-                : new CatalogMemory(new CatalogCache(), new LruCache<>(12), new AlbumArtwork.Cache(),
+                : new CatalogMemory(new CatalogCache(), new LruCache<>(12), new AlbumArtwork.Cache(this),
                         new ArtworkDiskCache(getCacheDir().toPath().resolve("artwork")), new ConnectionStore(this));
         pages = memory.pages;
         positions = memory.positions;

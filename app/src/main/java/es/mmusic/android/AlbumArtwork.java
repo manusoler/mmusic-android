@@ -21,7 +21,8 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 final class AlbumArtwork {
-    private static final int CACHE_BYTES = 4 * 1024 * 1024;
+    private static final int MIN_CACHE_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_CACHE_BYTES = 32 * 1024 * 1024;
     private static final int SCROLL_DELAY_MS = 140;
     private static final long RETRY_DELAY_MS = 60_000;
 
@@ -37,7 +38,11 @@ final class AlbumArtwork {
     private final Map<Fetch, Request> requests = new HashMap<>();
     private final LruCache<Key, Long> failures = new LruCache<>(96);
     static final class Cache extends LruCache<Key, Bitmap> {
-        Cache() { super(CACHE_BYTES); }
+        // An eighth of the app's memory budget keeps a few screens of grid covers decoded.
+        Cache(Context context) {
+            super(Math.max(MIN_CACHE_BYTES, Math.min(MAX_CACHE_BYTES,
+                    context.getSystemService(android.app.ActivityManager.class).getMemoryClass() * 1024 * 1024 / 8)));
+        }
         @Override protected int sizeOf(Key key, Bitmap value) { return value.getAllocationByteCount(); }
 
         Bitmap atLeast(Key key) {
@@ -94,7 +99,7 @@ final class AlbumArtwork {
 
     void trim(boolean aggressive) {
         if (aggressive) images.evictAll();
-        else images.trimToSize(CACHE_BYTES / 4);
+        else images.trimToSize(images.maxSize() / 4);
     }
 
     void close(boolean retainCache) {
