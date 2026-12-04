@@ -3454,7 +3454,29 @@ public final class MainActivity extends Activity {
         view.setOnClickListener(v -> click.run());
         view.setFocusable(true);
         view.setAccessibilityDelegate(BUTTON_ACCESSIBILITY);
+        keepWordsWhole(view);
         return view;
+    }
+
+    // Large fonts can make a single word wider than its button; shrink it instead of breaking it mid-word.
+    private void keepWordsWhole(TextView view) {
+        float preferred = view.getTextSize();
+        view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            // A button sized by its own text cannot split a word; shrinking it would only narrow it further.
+            android.view.ViewGroup.LayoutParams params = view.getLayoutParams();
+            boolean weighted = params instanceof LinearLayout.LayoutParams line && line.weight > 0;
+            if (params == null || params.width == android.view.ViewGroup.LayoutParams.WRAP_CONTENT && !weighted) return;
+            int available = view.getWidth() - view.getTotalPaddingLeft() - view.getTotalPaddingRight();
+            if (available <= 0) return;
+            android.graphics.Paint paint = new android.graphics.Paint(view.getPaint());
+            paint.setTextSize(preferred);
+            float widest = 0;
+            for (String word : view.getText().toString().split("\\s+")) widest = Math.max(widest, paint.measureText(word));
+            // A small margin keeps the line breaker from splitting a word that only just fits.
+            float fit = available * 0.95f;
+            float size = widest > fit ? Math.max(dp(9), (float) Math.floor(preferred * fit / widest)) : preferred;
+            if (Math.abs(view.getTextSize() - size) >= 1) view.post(() -> view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size));
+        });
     }
 
     private ImageButton iconButton(int resource, String description, Runnable click) {
