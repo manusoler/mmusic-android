@@ -28,4 +28,9 @@ final class SleepTimer {
         long remaining = Math.max(0, deadline - now);
         return (remaining + MINUTE_MS - 1) / MINUTE_MS;
     }
+
+    static long untilMinuteChanges(long deadline, long now) {
+        long remaining = deadline - now;
+        return remaining <= 0 ? 0 : (remaining - 1) % MINUTE_MS + 1;
+    }
 }

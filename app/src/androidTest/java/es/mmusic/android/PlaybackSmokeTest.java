@@ -101,8 +101,20 @@ public final class PlaybackSmokeTest {
                         click(find(activity.getWindow().getDecorView(), view -> view.isShown() && view.isClickable()
                                 && view.getContentDescription() != null
                                 && view.getContentDescription().toString().endsWith("Expandir reproductor")));
-                        click(described(activity, "Cola de reproducción"));
+                        player.pause();
                     });
+                    await(app, "paused playback and the timer control", activity ->
+                            !player.isPlaying() && text(activity, "Temporizador") != null);
+                    app.onActivity(activity -> {
+                        Bundle timer = new Bundle();
+                        timer.putInt(PlaybackService.TIMER_MINUTES, 15);
+                        player.sendCustomCommand(PlaybackService.SET_SLEEP_TIMER, timer);
+                    });
+                    await(app, "active timer while paused", activity -> text(activity, "Temporizador · 15 min") != null);
+                    app.onActivity(activity -> click(text(activity, "Temporizador · 15 min")));
+                    interactWithDialog("Desactivar", AccessibilityNodeInfo.ACTION_CLICK, null);
+                    await(app, "disabled timer", activity -> text(activity, "Temporizador") != null);
+                    app.onActivity(activity -> click(described(activity, "Cola de reproducción")));
                     interactWithDialog("Guardar lista", AccessibilityNodeInfo.ACTION_CLICK, null);
                     Bundle playlistName = new Bundle();
                     playlistName.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Cola de prueba");

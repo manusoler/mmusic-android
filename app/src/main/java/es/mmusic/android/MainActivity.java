@@ -247,6 +247,7 @@ public final class MainActivity extends Activity {
     private Future<?> queuePreparation;
     private int queueGeneration;
     private final Runnable progress = this::updateProgress;
+    private final Runnable sleepTimerLabel = this::updateSleepTimer;
     private final Player.Listener listener = new Player.Listener() {
         @Override public void onTimelineChanged(Timeline timeline, int reason) {
             if (queueRows != null && reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
@@ -438,6 +439,7 @@ public final class MainActivity extends Activity {
         if (trackDialog != null) trackDialog.dismiss();
         cancelTrackLookup();
         main.removeCallbacks(progress);
+        main.removeCallbacks(sleepTimerLabel);
         if (pendingLoad != null) {
             LoadMode mode = pendingLoad;
             cancelLoad();
@@ -2003,6 +2005,7 @@ public final class MainActivity extends Activity {
         searchInput = null;
         playerPanel = null;
         main.removeCallbacks(progress);
+        main.removeCallbacks(sleepTimerLabel);
         createRoot();
         list = null;
         rows = null;
@@ -2478,7 +2481,7 @@ public final class MainActivity extends Activity {
     private void showSleepTimer() {
         MediaController player = controller;
         if (player == null) return;
-        long remaining = sleepTimerMinutes();
+        long remaining = SleepTimer.remainingMinutes(sleepTimerDeadline(), SystemClock.elapsedRealtime());
         int[] durations = {15, 30, 45, 60, 90};
         String[] options = {"15 minutos", "30 minutos", "45 minutos", "1 hora", "1 hora y media"};
         AlertDialog.Builder dialog = new AlertDialog.Builder(this)
@@ -2507,19 +2510,25 @@ public final class MainActivity extends Activity {
         }, command -> main.post(command));
     }
 
-    private long sleepTimerMinutes() {
-        long deadline = controller == null ? 0
+    private long sleepTimerDeadline() {
+        return controller == null ? 0
                 : controller.getSessionExtras().getLong(PlaybackService.TIMER_DEADLINE);
-        return SleepTimer.remainingMinutes(deadline, SystemClock.elapsedRealtime());
     }
 
     private void updateSleepTimer() {
-        if (playerPanel == null) return;
-        long minutes = sleepTimerMinutes();
-        if (minutes == displayedTimerMinutes) return;
-        displayedTimerMinutes = minutes;
-        sleepTimerToggle.setText(minutes == 0 ? "Temporizador" : "Temporizador · " + minutes + " min");
-        sleepTimerToggle.setTextColor(minutes == 0 ? TEXT : ACCENT);
+        main.removeCallbacks(sleepTimerLabel);
+        if (!started || !expanded || controller == null || playerPanel == null
+                || controller.getCurrentMediaItem() == null) return;
+        long deadline = sleepTimerDeadline();
+        long now = SystemClock.elapsedRealtime();
+        long minutes = SleepTimer.remainingMinutes(deadline, now);
+        if (minutes != displayedTimerMinutes) {
+            displayedTimerMinutes = minutes;
+            sleepTimerToggle.setText(minutes == 0 ? "Temporizador" : "Temporizador · " + minutes + " min");
+            sleepTimerToggle.setTextColor(minutes == 0 ? TEXT : ACCENT);
+        }
+        long delay = SleepTimer.untilMinuteChanges(deadline, now);
+        if (delay > 0) main.postDelayed(sleepTimerLabel, delay);
     }
 
     private void showRepeatModes() {
@@ -2602,6 +2611,7 @@ public final class MainActivity extends Activity {
         boolean preparing = queuePreparation != null;
         playerPanel.setVisibility(current != null || preparing ? View.VISIBLE : View.GONE);
         if (current == null) {
+            main.removeCallbacks(sleepTimerLabel);
             updatePlayerHeader(false);
             playerCover.bind(api, "", dp(42));
             if (preparing) {
@@ -2900,7 +2910,6 @@ public final class MainActivity extends Activity {
     private void updateProgress() {
         if (!started || !expanded || controller == null || playerPanel == null
                 || controller.getCurrentMediaItem() == null) return;
-        updateSleepTimer();
         long duration = controller.getDuration();
         long position = controller.getCurrentPosition();
         if (lyricsRows != null && trackDialog != null && trackDialog.isShowing()) lyricsRows.sync(position);
