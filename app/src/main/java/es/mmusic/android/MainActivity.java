@@ -2463,7 +2463,14 @@ public final class MainActivity extends Activity {
                 account = new Navidrome(url.getText().toString(), user.getText().toString(), secret);
             } catch (IllegalArgumentException e) {
                 status.setTextColor(ERROR);
-                status.setText(e.getMessage());
+                // Name the field that is missing and take the person there.
+                EditText missing = user.getText().toString().trim().isEmpty() ? user : secret.isEmpty() ? password : null;
+                if (missing != null && !url.getText().toString().trim().isEmpty()) {
+                    status.setText(missing == user ? "Introduce el usuario." : "Introduce la contraseña.");
+                    missing.requestFocus();
+                } else {
+                    status.setText(e.getMessage());
+                }
                 return;
             }
 
