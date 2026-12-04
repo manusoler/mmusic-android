@@ -585,7 +585,7 @@ final class Navidrome {
             if (genreName != null && path.size() == 3) genreName.append(chars, start, length);
         }
 
-        @Override public void endElement(String uri, String name, String qName) {
+        @Override public void endElement(String uri, String name, String qName) throws SAXException {
             if (lyrics != null) {
                 lyrics.end(name, path.size());
                 if (path.size() == 2 && name.equals(section)) result.lyrics = lyrics.result();
@@ -593,7 +593,11 @@ final class Navidrome {
             if (artistGroup != null && path.size() == 3 && "index".equals(name)) artistGroup = null;
             if (genreName != null && path.size() == 3 && "genre".equals(name)) {
                 String genre = genreName.toString().trim();
-                if (!genre.isEmpty() && genreSongs > 0) result.items.add(new Item(genre, genreSongs));
+                if (!genre.isEmpty() && genreSongs > 0) {
+                    // Genres are bounded like every other list, so a hostile response cannot fill memory.
+                    if (result.items.size() >= MAX_RESPONSE_ITEMS) throw new SAXException(new ApiException(TOO_LARGE));
+                    result.items.add(new Item(genre, genreSongs));
+                }
                 genreName = null;
             }
             path.pop();

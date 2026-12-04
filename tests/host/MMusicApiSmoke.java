@@ -179,6 +179,14 @@ public final class MMusicApiSmoke {
         } catch (Navidrome.ApiException expected) {
             require(expected.getMessage().contains("demasiado grande"), expected.getMessage());
         }
+        StringBuilder manyGenres = new StringBuilder("<subsonic-response status='ok'><genres>");
+        for (int i = 0; i <= Navidrome.MAX_RESPONSE_ITEMS; i++) manyGenres.append("<genre songCount='1'>g").append(i).append("</genre>");
+        try {
+            Navidrome.parse(bytes(manyGenres.append("</genres></subsonic-response>").toString()), "genres");
+            throw new AssertionError("unbounded genre list accepted");
+        } catch (Navidrome.ApiException expected) {
+            require(expected.getMessage().contains("demasiado grande"), expected.getMessage());
+        }
         try {
             Navidrome.parse(endless(), "albumList2");
             throw new AssertionError("endless response accepted");
