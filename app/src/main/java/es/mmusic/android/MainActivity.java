@@ -947,7 +947,9 @@ public final class MainActivity extends Activity {
             heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             albums.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
             albums.addView(albumLayoutButton(), new LinearLayout.LayoutParams(-2, dp(48)));
-            rootBody.addView(albums);
+            LinearLayout.LayoutParams separated = new LinearLayout.LayoutParams(-1, -2);
+            separated.topMargin = dp(10);
+            rootBody.addView(albums, separated);
         }
         boolean favorites = destination.section == Section.FAVORITES;
         List<Navidrome.Item> listed = data.items;
