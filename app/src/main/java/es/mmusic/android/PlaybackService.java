@@ -71,7 +71,8 @@ public final class PlaybackService extends MediaSessionService implements Player
     private QueueStore queueStore;
     private ListeningHistory listeningHistory;
     private String queueRevision;
-    private boolean restoring, restoreAllowed = true, destroyed, playlistDirty;
+    private volatile boolean restoreAllowed = true;
+    private boolean restoring, destroyed, playlistDirty;
     private QueueStore.Cursor lastCursor;
     private ExoPlayer player;
     private MediaSession session;
@@ -235,9 +236,9 @@ public final class PlaybackService extends MediaSessionService implements Player
                 || (currentUri != null && !account.equals(currentUri.getAuthority()))) {
             return new SessionResult(SessionError.ERROR_BAD_VALUE);
         }
-        MediaItem track = MusicTrack.resolve(MusicTrack.item(account, id, args.getString("title", ""),
+        MediaItem track = MusicTrack.playableItem(account, id, args.getString("title", ""),
                 args.getString("artist", ""), args.getString("album", ""), args.getString("cover", ""),
-                args.getString("albumId", ""), args.getString("artistId", "")));
+                args.getString("albumId", ""), args.getString("artistId", ""));
         int count = player.getMediaItemCount();
         int after = args.getBoolean("next") && count > 0 ? player.getCurrentMediaItemIndex() : C.INDEX_UNSET;
         int insertion = after == C.INDEX_UNSET ? count : after + 1;
@@ -359,15 +360,17 @@ public final class PlaybackService extends MediaSessionService implements Player
     private void restoreQueue() {
         SNAPSHOTS.execute(() -> {
             try {
+                if (!restoreAllowed) return;
                 String connectionRevision = store.revision();
                 Navidrome account = store.load();
                 QueueStore.Queue saved = account == null ? null : queueStore.load(account.identity);
-                if (saved != null) {
+                if (saved != null && restoreAllowed) {
                     ArrayList<MediaItem> items = new ArrayList<>(saved.tracks().size());
                     for (QueueStore.Track track : saved.tracks()) {
-                        items.add(MusicTrack.resolve(MusicTrack.item(account.identity, track.id(),
+                        if (!restoreAllowed) return;
+                        items.add(MusicTrack.playableItem(account.identity, track.id(),
                                 track.title(), track.artist(), track.album(), track.cover(), track.albumId(),
-                                track.artistId())));
+                                track.artistId()));
                     }
                     handler.post(() -> {
                         if (Objects.equals(connectionRevision, store.revision())) restoreQueue(saved, items);
@@ -535,6 +538,7 @@ public final class PlaybackService extends MediaSessionService implements Player
 
     @Override public void onDestroy() {
         destroyed = true;
+        restoreAllowed = false;
         if (activeService == this) activeService = null;
         queueRestored.cancel(false);
         saveElapsed();

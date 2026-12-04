@@ -1574,6 +1574,7 @@ public final class MainActivity extends Activity {
                 updatePlayer();
             });
         });
+        if (controller == null) connectPlayer();
         updatePlayer();
     }
 
@@ -2654,7 +2655,7 @@ public final class MainActivity extends Activity {
     }
 
     private void togglePlayback() {
-        if (queuePreparation != null && (controller == null || controller.getCurrentMediaItem() == null)) {
+        if (queuePreparation != null) {
             cancelQueuePreparation();
             updatePlayer();
             return;
@@ -2727,8 +2728,12 @@ public final class MainActivity extends Activity {
         }
         boolean pause = controller.getPlayWhenReady() && error == null
                 && controller.getPlaybackState() != Player.STATE_ENDED;
-        updateIcon(playToggle, error != null ? R.drawable.ic_refresh : pause ? R.drawable.ic_pause : R.drawable.ic_play,
-                error != null ? "Reintentar reproducción" : pause ? "Pausar" : "Reproducir");
+        if (preparing) {
+            updateIcon(playToggle, R.drawable.ic_close, "Cancelar la preparación de la cola");
+        } else {
+            updateIcon(playToggle, error != null ? R.drawable.ic_refresh : pause ? R.drawable.ic_pause : R.drawable.ic_play,
+                    error != null ? "Reintentar reproducción" : pause ? "Pausar" : "Reproducir");
+        }
         playerPrevious.setEnabled(controller.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS));
         playerNext.setEnabled(controller.hasNextMediaItem());
         boolean shuffled = controller.getShuffleModeEnabled();

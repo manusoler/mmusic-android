@@ -17,6 +17,16 @@ final class MusicTrack {
 
     static MediaItem item(String account, String id, String title, String artist, String album, String cover,
                           String albumId, String artistId) {
+        return buildItem(account, id, title, artist, album, cover, albumId, artistId, false);
+    }
+
+    static MediaItem playableItem(String account, String id, String title, String artist, String album, String cover,
+                                  String albumId, String artistId) {
+        return buildItem(account, id, title, artist, album, cover, albumId, artistId, true);
+    }
+
+    private static MediaItem buildItem(String account, String id, String title, String artist, String album,
+                                       String cover, String albumId, String artistId, boolean playable) {
         Uri.Builder track = new Uri.Builder().scheme("mmusic").authority(account).appendPath(id);
         if (!cover.isEmpty()) track.appendQueryParameter(COVER_PARAMETER, cover);
         if (!albumId.isEmpty()) track.appendQueryParameter(ALBUM_PARAMETER, albumId);
@@ -26,9 +36,12 @@ final class MusicTrack {
         if (!cover.isEmpty()) {
             metadata.setArtworkUri(new Uri.Builder().scheme(ARTWORK_SCHEME).authority(account).appendPath(cover).build());
         }
-        MediaItem.RequestMetadata request = new MediaItem.RequestMetadata.Builder().setMediaUri(track.build()).build();
-        return new MediaItem.Builder().setMediaId(id).setMediaMetadata(metadata.build())
-                .setRequestMetadata(request).build();
+        Uri uri = track.build();
+        MediaItem.RequestMetadata request = new MediaItem.RequestMetadata.Builder().setMediaUri(uri).build();
+        MediaItem.Builder item = new MediaItem.Builder().setMediaId(id).setMediaMetadata(metadata.build())
+                .setRequestMetadata(request);
+        if (playable) item.setUri(uri);
+        return item.build();
     }
 
     static MediaItem resolve(MediaItem item) {

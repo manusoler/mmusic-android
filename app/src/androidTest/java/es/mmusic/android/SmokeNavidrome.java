@@ -28,6 +28,7 @@ final class SmokeNavidrome implements AutoCloseable {
     static final String FIRST_ID = "track-one";
     static final String SECOND_ID = "track-two";
     static final String FAVORITE_ID = "track-favorite";
+    static final int ALBUM_TRACKS = 80;
     private static final byte[] AUDIO = audio();
 
     private final ServerSocket listener;
@@ -132,18 +133,26 @@ final class SmokeNavidrome implements AutoCloseable {
         return switch (method) {
             case "/rest/ping.view", "/rest/scrobble.view" -> "";
             case "/rest/getAlbumList2.view" -> "<albumList2><album id='album-one' name='" + ALBUM
-                    + "' artist='Artista de prueba' songCount='2'/></albumList2>";
-            case "/rest/getAlbum.view" -> "album-one".equals(id) ? "<album id='album-one' name='" + ALBUM
-                    + "' artist='Artista de prueba' artistId='artist-one' songCount='2'>"
-                    + song(FIRST_ID, FIRST, 1, false) + song(SECOND_ID, "Segunda pista", 2, false) + "</album>" : null;
+                    + "' artist='Artista de prueba' songCount='" + ALBUM_TRACKS + "'/></albumList2>";
+            case "/rest/getAlbum.view" -> "album-one".equals(id) ? album() : null;
             case "/rest/getArtist.view" -> "artist-one".equals(id)
                     ? "<artist id='artist-one' name='Artista de prueba' albumCount='1'><album id='album-one' name='"
-                    + ALBUM + "' artist='Artista de prueba' year='2021' songCount='2' coverArt='" + COVER_ID
+                    + ALBUM + "' artist='Artista de prueba' year='2021' songCount='" + ALBUM_TRACKS + "' coverArt='" + COVER_ID
                     + "'/></artist>" : null;
             case "/rest/getStarred2.view" -> "<starred2>" + song(FAVORITE_ID, FAVORITE, 1, true)
                     + song(SECOND_ID, "Otra favorita", 2, true) + "</starred2>";
             default -> null;
         };
+    }
+
+    private static String album() {
+        StringBuilder album = new StringBuilder("<album id='album-one' name='").append(ALBUM)
+                .append("' artist='Artista de prueba' artistId='artist-one' songCount='").append(ALBUM_TRACKS).append("'>")
+                .append(song(FIRST_ID, FIRST, 1, false)).append(song(SECOND_ID, "Segunda pista", 2, false));
+        for (int track = 3; track <= ALBUM_TRACKS; track++) {
+            album.append(song("track-extra-" + track, "Pista " + track, track, false));
+        }
+        return album.append("</album>").toString();
     }
 
     private static String song(String id, String title, int track, boolean starred) {
