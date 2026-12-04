@@ -2421,8 +2421,15 @@ public final class MainActivity extends Activity {
             if (controller != null) controller.setShuffleModeEnabled(!controller.getShuffleModeEnabled());
         });
         repeatToggle = addPlaybackAction(controls, R.drawable.ic_repeat, "Repetir", this::showRepeatModes);
-        shuffleToggle.setImageTintList(PLAYBACK_MODE_TINT);
-        repeatToggle.setImageTintList(PLAYBACK_MODE_TINT);
+        for (ImageButton toggle : new ImageButton[] {shuffleToggle, repeatToggle}) {
+            toggle.setImageTintList(PLAYBACK_MODE_TINT);
+            // An active mode also gets a filled pill, so it does not rely on the icon colour alone.
+            GradientDrawable pill = new GradientDrawable();
+            pill.setCornerRadius(dp(12));
+            pill.setColor(new ColorStateList(new int[][] {{android.R.attr.state_selected}, {}},
+                    new int[] {SELECTED_FILL, Color.TRANSPARENT}));
+            toggle.setBackground(new RippleDrawable(ColorStateList.valueOf(0x35B6D7C6), pill, round(Color.WHITE, 12)));
+        }
         addPlaybackAction(controls, R.drawable.ic_playlists, "Cola de reproducción", this::showQueue);
         addPlaybackAction(controls, R.drawable.ic_lyrics, "Letra de la canción", () -> showTrackDialog(true));
         addPlaybackAction(controls, R.drawable.ic_more, "Opciones de la canción actual", () -> showTrackDialog(false));
