@@ -2375,6 +2375,8 @@ public final class MainActivity extends Activity {
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, "");
         TextView status = label(initialMessage, 14, MUTED);
         status.setPadding(0, dp(10), 0, dp(10));
+        // The screen reader says whether the connection is being checked, worked or failed.
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         TextView connect = button("Conectar", true, () -> {});
         connect.setEnabled(!connecting);
         connect.setOnClickListener(v -> {
@@ -2696,6 +2698,7 @@ public final class MainActivity extends Activity {
         content.removeAllViews();
         TextView status = label(loading, 15, MUTED);
         status.setPadding(0, dp(10), 0, dp(10));
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         content.addView(status);
         RequestCancellation scope = new RequestCancellation(disconnects);
         trackLookupCancellation = scope;
@@ -3469,6 +3472,8 @@ public final class MainActivity extends Activity {
         TextView caption = label(text, 16, MUTED);
         caption.setGravity(Gravity.CENTER);
         caption.setPadding(dp(12), dp(12), dp(12), dp(12));
+        // Loading and error messages replace the list, so the screen reader announces them.
+        caption.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         box.addView(caption);
         if (retry != null) box.addView(button("Reintentar", false, retry), new LinearLayout.LayoutParams(-2, dp(48)));
         listArea.addView(box, new LinearLayout.LayoutParams(-1, 0, 1));
