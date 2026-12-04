@@ -111,6 +111,7 @@ public final class MainActivity extends Activity {
     private static final int SEARCH_PAGE = 30;
     private static final int INLINE_QUEUE_SIZE = 64;
     private static final int QUEUE_ROW_MIN_HEIGHT_DP = 58;
+    private static final int QUEUE_FAST_SCROLL_ROWS = 40;
 
     private enum Section {
         ALBUMS("Álbumes"), ARTISTS("Artistas"), FAVORITES("Favoritas"), RANK("Más oídas"), HISTORY("Recientes"),
@@ -2914,11 +2915,12 @@ public final class MainActivity extends Activity {
         queueDialog.show();
         setQueueSaveEnabled(!savingQueuePlaylist);
         ListView queueList = queueDialog.getListView();
-        queueList.setFastScrollEnabled(adapter.getCount() > 40);
+        queueList.setFastScrollEnabled(adapter.getCount() > QUEUE_FAST_SCROLL_ROWS);
         showCurrentQueueRow(queueList, adapter);
         current.setOnClickListener(v -> showCurrentQueueRow(queueList, adapter));
         queueList.setOnItemLongClickListener((parent, view, position, id) ->
                 showQueueActions(player, adapter, position));
+        adapter.onMore = row -> showQueueActions(player, adapter, row);
     }
 
     private void showCurrentQueueRow(ListView queueList, QueueRows adapter) {
@@ -3074,6 +3076,7 @@ public final class MainActivity extends Activity {
         private int[] shuffledIndices;
         private int orderRevision;
         private TextView status;
+        java.util.function.IntConsumer onMore = row -> {};
 
         QueueRows(Player player) {
             this.player = player;
@@ -3135,6 +3138,10 @@ public final class MainActivity extends Activity {
             MediaMetadata metadata = getItem(position).mediaMetadata;
             boolean current = mediaIndex(position) == player.getCurrentMediaItemIndex();
             row.bind(numbers.format(position + 1), metadata, current);
+            row.more.setOnClickListener(v -> onMore.accept(position));
+            // A long queue turns on fast scrolling, whose handle owns the last 48 dp of each row.
+            row.setPaddingRelative(row.getPaddingStart(), row.getPaddingTop(),
+                    dp(getCount() > QUEUE_FAST_SCROLL_ROWS ? 48 : 4), row.getPaddingBottom());
             return row;
         }
     }
@@ -3143,12 +3150,13 @@ public final class MainActivity extends Activity {
         private final TextView sequence;
         private final TextView title;
         private final TextView detail;
+        final ImageButton more;
 
         QueueRow() {
             super(MainActivity.this);
             setGravity(Gravity.CENTER_VERTICAL);
             setMinimumHeight(dp(QUEUE_ROW_MIN_HEIGHT_DP));
-            setPaddingRelative(dp(16), dp(5), dp(20), dp(5));
+            setPaddingRelative(dp(16), dp(5), dp(4), dp(5));
             sequence = label("", 13, MUTED);
             sequence.setGravity(Gravity.CENTER);
             sequence.setMinWidth(dp(40));
@@ -3161,6 +3169,9 @@ public final class MainActivity extends Activity {
             labels.addView(title);
             labels.addView(detail);
             addView(labels, new LayoutParams(0, -2, 1));
+            more = iconButton(R.drawable.ic_more, "Más opciones", () -> {});
+            more.setFocusable(false);
+            addView(more, new LayoutParams(dp(48), dp(48)));
         }
 
         void bind(String index, MediaMetadata metadata, boolean current) {
@@ -3171,6 +3182,7 @@ public final class MainActivity extends Activity {
             CharSequence artist = metadata.artist == null ? "" : metadata.artist;
             detail.setText(current ? (artist.length() == 0 ? "Pista actual" : "Pista actual  ·  " + artist) : artist);
             detail.setVisibility(detail.length() == 0 ? View.GONE : View.VISIBLE);
+            updateIcon(more, R.drawable.ic_more, "Más opciones de " + metadata.title);
         }
     }
 
@@ -3353,7 +3365,7 @@ public final class MainActivity extends Activity {
 
     private final class Row extends LinearLayout {
         final TextView tag, title, caption, trailing;
-        final ImageButton favorite;
+        final ImageButton favorite, more;
         final AlbumArtwork.CoverView cover;
         Navidrome.Item item;
 
@@ -3384,6 +3396,10 @@ public final class MainActivity extends Activity {
             favorite = iconButton(R.drawable.ic_favorites, "Añadir a favoritas", () -> changeFavorite(item));
             favorite.setFocusable(false);
             addView(favorite, new LayoutParams(dp(48), dp(48)));
+            // The same menu as a long press, for people who do not know the gesture.
+            more = iconButton(R.drawable.ic_more, "Más opciones", () -> showTrackOptions(item));
+            more.setFocusable(false);
+            addView(more, new LayoutParams(dp(44), dp(48)));
         }
 
         void bind(Navidrome.Item data, String group) {
@@ -3431,6 +3447,8 @@ public final class MainActivity extends Activity {
                     || destination.section == Section.FAVORITES;
             favorite.setVisibility(showFavorite ? View.VISIBLE : View.GONE);
             if (showFavorite) bindFavorite(favorite, data);
+            more.setVisibility(song ? View.VISIBLE : View.GONE);
+            if (song) updateIcon(more, R.drawable.ic_more, "Más opciones de " + data.name);
             caption.setVisibility(caption.length() == 0 ? View.GONE : View.VISIBLE);
         }
     }
