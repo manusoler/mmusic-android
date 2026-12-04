@@ -192,10 +192,13 @@ public final class PlaybackSmokeTest {
                         selectDialogRow(app, currentSongTitle.get(), true);
                         selectDialogRow(app, "Ver álbum", false);
                         await(app, "album opened directly from the queue", activity -> text(activity, SmokeNavidrome.FIRST) != null);
+                        // Opening another page collapses the player, so expand it again to reach the queue.
+                        app.onActivity(PlaybackSmokeTest::expandPlayer);
                         app.onActivity(activity -> click(described(activity, "Cola de reproducción")));
                         selectDialogRow(app, currentSongTitle.get(), true);
                         selectDialogRow(app, "Ver artista", false);
                         await(app, "artist opened directly from the queue", activity -> text(activity, "2021") != null);
+                        app.onActivity(PlaybackSmokeTest::expandPlayer);
                         app.onActivity(activity -> click(described(activity, "Cola de reproducción")));
                     }
                     interactWithDialog("Guardar lista", AccessibilityNodeInfo.ACTION_CLICK, null);
