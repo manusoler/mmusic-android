@@ -2254,8 +2254,15 @@ public final class MainActivity extends Activity {
     }
 
     private void showSettings() {
+        // Each option says how it is set now, so it is not necessary to open it to find out.
+        Uri server = api == null ? null : Uri.parse(api.server);
+        String account = api == null ? "" : api.user + (server == null || server.getAuthority() == null ? ""
+                : "  ·  " + server.getAuthority());
+        String saving = !dataUsage.enabled() ? "Desactivado"
+                : "Activado en redes medidas  ·  " + dataUsage.meteredQuality().kbps + " kb/s";
         new AlertDialog.Builder(this).setTitle("Ajustes")
-                .setItems(new String[] {"Servidor Navidrome", "Ahorro de datos"}, (dialog, option) -> {
+                .setItems(new CharSequence[] {settingItem("Servidor Navidrome", account),
+                        settingItem("Ahorro de datos", saving)}, (dialog, option) -> {
                     if (option == 0) {
                         rememberScroll();
                         cancelLoad();
@@ -2264,6 +2271,15 @@ public final class MainActivity extends Activity {
                         showDataSavings();
                     }
                 }).setNegativeButton("Cerrar", null).show();
+    }
+
+    private CharSequence settingItem(String title, String state) {
+        if (state.isEmpty()) return title;
+        android.text.SpannableString item = new android.text.SpannableString(title + "\n" + state);
+        int start = title.length() + 1;
+        item.setSpan(new android.text.style.RelativeSizeSpan(0.8f), start, item.length(), 0);
+        item.setSpan(new android.text.style.ForegroundColorSpan(MUTED), start, item.length(), 0);
+        return item;
     }
 
     private void showDataSavings() {
