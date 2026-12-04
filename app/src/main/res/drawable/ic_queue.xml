@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp"
+    android:height="22dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Lines and a note: the play queue, distinct from the playlists icon (lines and a play triangle). -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M3,5H17V7H3ZM3,10H14V12H3ZM3,15H11V17H3ZM17,9H22V12H19V18.5H17ZM14,18.5A2.5,2.5 0,1 0,19,18.5A2.5,2.5 0,1 0,14,18.5Z" />
+</vector>

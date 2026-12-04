@@ -2712,7 +2712,7 @@ public final class MainActivity extends Activity {
                     new int[] {SELECTED_FILL, Color.TRANSPARENT}));
             toggle.setBackground(new RippleDrawable(ColorStateList.valueOf(0x35B6D7C6), pill, round(Color.WHITE, 12)));
         }
-        addPlaybackAction(controls, R.drawable.ic_playlists, "Cola de reproducción", this::showQueue);
+        addPlaybackAction(controls, R.drawable.ic_queue, "Cola de reproducción", this::showQueue);
         addPlaybackAction(controls, R.drawable.ic_lyrics, "Letra de la canción", () -> showTrackDialog(true));
         addPlaybackAction(controls, R.drawable.ic_more, "Opciones de la canción actual", () -> showTrackDialog(false));
         seekPanel.addView(controls);
