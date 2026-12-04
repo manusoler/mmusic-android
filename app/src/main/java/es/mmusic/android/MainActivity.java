@@ -224,6 +224,9 @@ public final class MainActivity extends Activity {
     private final Runnable delayedSearch = this::runSearch;
     private Page page;
     private LinearLayout root, playerPanel;
+    // Hidden while the keyboard is open so search results and filtered lists keep the space.
+    private View navigationBar;
+    private boolean keyboardShown;
     private LinearLayout playerHeader, trackSummary, transport;
     private boolean compactPlayer, stackedPlayerHeader;
     private AlbumArtwork.CoverView playerCover;
@@ -1924,6 +1927,8 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(height));
         placement.topMargin = dp(7);
         placement.bottomMargin = dp(8);
+        navigationBar = tabs;
+        tabs.setVisibility(keyboardShown ? View.GONE : View.VISIBLE);
         root.addView(tabs, placement);
     }
 
@@ -2775,7 +2780,7 @@ public final class MainActivity extends Activity {
         if (playerPanel == null) return;
         MediaItem current = controller == null ? null : controller.getCurrentMediaItem();
         boolean preparing = queuePreparation != null;
-        playerPanel.setVisibility(current != null || preparing ? View.VISIBLE : View.GONE);
+        playerPanel.setVisibility(playerVisible() ? View.VISIBLE : View.GONE);
         if (current == null) {
             main.removeCallbacks(sleepTimerLabel);
             updatePlayerHeader(false);
@@ -3159,13 +3164,30 @@ public final class MainActivity extends Activity {
         time.setText(formatTime(position / 1_000) + " / " + (duration > 0 ? formatTime(duration / 1_000) : "—"));
     }
 
+    private void showChromeForKeyboard() {
+        if (navigationBar != null) navigationBar.setVisibility(keyboardShown ? View.GONE : View.VISIBLE);
+        if (playerPanel != null) playerPanel.setVisibility(playerVisible() ? View.VISIBLE : View.GONE);
+    }
+
+    private boolean playerVisible() {
+        MediaItem current = controller == null ? null : controller.getCurrentMediaItem();
+        return (current != null || queuePreparation != null) && !keyboardShown;
+    }
+
     private void createRoot() {
         root = column();
         root.setBackgroundColor(BACKGROUND);
         root.setFocusableInTouchMode(true);
         root.setPadding(dp(16), 0, dp(16), 0);
-        if (Build.VERSION.SDK_INT >= 35) {
+        navigationBar = null;
+        if (Build.VERSION.SDK_INT >= 30) {
             root.setOnApplyWindowInsetsListener((view, insets) -> {
+                boolean keyboard = insets.isVisible(WindowInsets.Type.ime());
+                if (keyboard != keyboardShown) {
+                    keyboardShown = keyboard;
+                    showChromeForKeyboard();
+                }
+                if (Build.VERSION.SDK_INT < 35) return view.onApplyWindowInsets(insets);
                 android.graphics.Insets edges = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 int bottom = Math.max(edges.bottom, insets.getInsets(WindowInsets.Type.ime()).bottom);
