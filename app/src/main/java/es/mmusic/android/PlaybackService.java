@@ -152,7 +152,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                 .setLoadControl(buffers)
                 .setAudioAttributes(audio, true)
                 .setHandleAudioBecomingNoisy(true)
-                .setWakeMode(C.WAKE_MODE_LOCAL)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build();
         player.addListener(this);
 
