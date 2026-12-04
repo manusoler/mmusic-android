@@ -266,6 +266,8 @@ public final class MainActivity extends Activity {
         if (queueUndo != null) queueUndo.setVisibility(View.INVISIBLE);
     };
     private AlertDialog httpWarning;
+    // A list whose header has not yet set its padding and restored its position.
+    private AbsListView unsettledList;
     private PopupWindow favoriteUndo;
     private final Runnable hideFavoriteUndo = this::dismissFavoriteUndo;
     private final ViewTreeObserver.OnGlobalLayoutListener placeFavoriteUndo = this::placeFavoriteUndo;
@@ -717,6 +719,8 @@ public final class MainActivity extends Activity {
     }
 
     private void rememberScroll() {
+        // Until the header has padded the list and scrolled it into place, its rows sit at stale offsets.
+        if (list != null && list == unsettledList) return;
         if (list != null && trackFilterQuery.isEmpty() && list.getChildCount() != 0) {
             positions.put(scrollKey(), new Scroll(list.getFirstVisiblePosition(),
                     list.getChildAt(0).getTop() - list.getPaddingTop()));
@@ -1288,13 +1292,16 @@ public final class MainActivity extends Activity {
         boolean[] restored = {false};
         // True once the list has the header's padding and has been scrolled into place.
         boolean[] settled = {false};
+        unsettledList = results;
         header.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             int padding = view.getHeight() + dp(5);
             if (results.getPaddingTop() == padding) {
                 settled[0] = true;
+                if (unsettledList == results) unsettledList = null;
                 return;
             }
             settled[0] = false;
+            unsettledList = results;
             view.post(() -> {
                 if (list != results || results.getPaddingTop() == padding) return;
                 int row = results.getFirstVisiblePosition();
@@ -1333,6 +1340,7 @@ public final class MainActivity extends Activity {
                             }
                             place.run();
                             settled[0] = true;
+                            if (unsettledList == results) unsettledList = null;
                         });
                     }
                 });
