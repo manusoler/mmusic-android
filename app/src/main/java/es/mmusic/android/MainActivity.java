@@ -110,7 +110,7 @@ public final class MainActivity extends Activity {
     private enum Section {
         ALBUMS("Álbumes"), ARTISTS("Artistas"), FAVORITES("Favoritas"), RANK("Más oídas"), HISTORY("Recientes"),
         PLAYLISTS("Listas"), SEARCH("Buscar"), ALBUM("Álbum"), ARTIST("Artista"), PLAYLIST("Lista"),
-        DISCOVERY("Al azar"), SIMILAR("Canciones relacionadas"), GENRES("Géneros"),
+        DISCOVERY("Canciones al azar"), SIMILAR("Canciones relacionadas"), GENRES("Géneros"),
         PLAYLIST_PICKER("Añadir a una lista");
 
         final String label;
@@ -1732,7 +1732,7 @@ public final class MainActivity extends Activity {
                         }), new LinearLayout.LayoutParams(dp(48), dp(48)));
             } else {
                 boolean discovery = destination.section == Section.DISCOVERY;
-                libraryHeading.addView(button(discovery ? "Otra selección" : "Al azar", false,
+                libraryHeading.addView(button(discovery ? "Otra selección" : "Canciones al azar", false,
                         discovery ? this::refreshCurrentPage : this::openDiscovery),
                         new LinearLayout.LayoutParams(-2, dp(48)));
             }
@@ -2154,8 +2154,8 @@ public final class MainActivity extends Activity {
         }
         rates.setVisibility(saver.isChecked() ? View.VISIBLE : View.GONE);
         content.addView(rates);
-        content.addView(label("En redes medidas se muestran las portadas guardadas. El límite se solicita "
-                + "al cargar el audio y el ahorro real depende de la transcodificación de Navidrome.", 14, MUTED));
+        content.addView(label("En redes medidas, como los datos móviles, se usan las portadas ya guardadas y la "
+                + "música se pide con la calidad elegida. El ahorro real depende de que tu servidor pueda reducir la calidad.", 14, MUTED));
         saver.setOnCheckedChangeListener((button, checked) -> {
             dataUsage.setEnabled(checked);
             updateArtworkPolicy();
