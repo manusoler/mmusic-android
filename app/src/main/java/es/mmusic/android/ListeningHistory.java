@@ -74,9 +74,10 @@ final class ListeningHistory {
                 output.writeInt(tracks.size());
                 for (QueueStore.Track track : tracks) {
                     writeField(output, track.id());
-                    writeField(output, track.title());
-                    writeField(output, track.artist());
-                    writeField(output, track.album());
+                    // A server can send very long names; keep the song in the history with them shortened.
+                    writeField(output, QueueStore.clip(track.title(), FIELD_LIMIT));
+                    writeField(output, QueueStore.clip(track.artist(), FIELD_LIMIT));
+                    writeField(output, QueueStore.clip(track.album(), FIELD_LIMIT));
                     writeField(output, track.cover());
                     writeField(output, track.albumId());
                     writeField(output, track.artistId());

@@ -13,6 +13,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class QueueStore {
+    // At most three bytes per character in modified UTF-8, so a clipped name always fits writeUTF.
+    private static final int TEXT_LIMIT = 16_000;
+
+    static String clip(String value, int limit) {
+        if (value.length() <= limit) return value;
+        int end = Character.isHighSurrogate(value.charAt(limit - 1)) ? limit - 1 : limit;
+        return value.substring(0, end);
+    }
+
     private static final int QUEUE_FORMAT = 4;
     private static final int CURSOR_FORMAT = 2;
     static final int MAX_TRACKS = 100_000;
@@ -102,9 +111,10 @@ final class QueueStore {
             output.writeInt(size);
             for (Track track : queue.tracks) {
                 output.writeUTF(track.id);
-                output.writeUTF(track.title);
-                output.writeUTF(track.artist);
-                output.writeUTF(track.album);
+                // writeUTF refuses more than 64 KB, which would keep an older queue on disk; shorten long names.
+                output.writeUTF(clip(track.title, TEXT_LIMIT));
+                output.writeUTF(clip(track.artist, TEXT_LIMIT));
+                output.writeUTF(clip(track.album, TEXT_LIMIT));
                 output.writeUTF(track.cover);
                 output.writeUTF(track.albumId);
                 output.writeUTF(track.artistId);

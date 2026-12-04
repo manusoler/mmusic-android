@@ -48,6 +48,9 @@ public final class MMusicListeningHistorySmoke {
             } catch (IOException expected) {}
             history.record(account, track(9));
             require(history.load(account).equals(List.of(track(9))), "recovery after corruption");
+            history.record(account, new QueueStore.Track("larga", "t".repeat(600), "a", "b", "", "", ""));
+            QueueStore.Track longest = history.load(account).get(0);
+            require(longest.id().equals("larga") && longest.title().length() == 512, "long names are shortened, not dropped");
         } finally {
             try (var files = Files.list(directory)) {
                 for (Path file : files.toList()) Files.delete(file);

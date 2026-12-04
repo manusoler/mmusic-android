@@ -27,6 +27,12 @@ public final class MMusicQueueSmoke {
         require(saved.tracks().equals(tracks), "full unicode queue");
         require(saved.cursor().equals(resumed), "seek, repeat and scrobble cursor state");
         require(Arrays.equals(saved.shuffleOrder(), new int[] {1, 0}), "shuffle order");
+        List<QueueStore.Track> huge = List.of(new QueueStore.Track("enorme", "ñ".repeat(40_000), "x", "y", "", "", ""));
+        store.save(new QueueStore.Queue("account", huge, new int[] {0}, first));
+        QueueStore.Track kept = store.load("account").tracks().get(0);
+        require(kept.id().equals("enorme") && kept.title().length() == 16_000, "a name over 64 KB still saves the queue");
+        store.save(new QueueStore.Queue("account", tracks, new int[] {1, 0}, first));
+        store.saveCursor(resumed);
         require(store.load("other account") == null, "isolation by account");
         require(store.hasSavedQueue("account") && !store.hasSavedQueue("other account"),
                 "startup only detects the active account's queue");
