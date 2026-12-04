@@ -88,6 +88,10 @@ public final class MainActivity extends Activity {
     private static final int ERROR = Color.rgb(255, 171, 158);
     private static final int[][] CONTROL_STATES = {{-android.R.attr.state_enabled}, {}};
     private static final int DIMMED = Color.rgb(100, 124, 122);
+    // Selected segments get a tinted outline so they never compete with the primary action fill.
+    private static final int SELECTED_FILL = Color.rgb(57, 75, 56);
+    private static final int[][] BUTTON_STATES = {
+            {-android.R.attr.state_enabled}, {android.R.attr.state_selected}, {}};
     private static final ColorStateList ICON_TINT = new ColorStateList(CONTROL_STATES, new int[] {DIMMED, TEXT});
     private static final ColorStateList PLAYBACK_MODE_TINT = new ColorStateList(
             new int[][] {{android.R.attr.state_selected}, {}}, new int[] {ACCENT, TEXT});
@@ -1136,8 +1140,6 @@ public final class MainActivity extends Activity {
             private void setPlaybackEnabled(boolean enabled) {
                 playButton.setEnabled(enabled);
                 shuffleButton.setEnabled(enabled);
-                playButton.setAlpha(enabled ? 1f : .45f);
-                shuffleButton.setAlpha(enabled ? 1f : .45f);
             }
 
             private void update(String text) {
@@ -1815,14 +1817,14 @@ public final class MainActivity extends Activity {
     private void addHistoryControls() {
         LinearLayout filters = line();
         boolean recent = destination.section == Section.HISTORY;
-        TextView ranking = button("Más oídas", !recent, () -> {
+        TextView ranking = button("Más oídas", false, () -> {
             if (recent) select(Section.RANK);
         });
         ranking.setSelected(!recent);
         filters.addView(ranking, new LinearLayout.LayoutParams(0, dp(48), 1));
         LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(48), 1);
         placement.leftMargin = dp(6);
-        TextView history = button("Recientes en este móvil", recent, () -> {
+        TextView history = button("Recientes en este móvil", false, () -> {
             if (!recent) select(Section.HISTORY);
             else refreshCurrentPage();
         });
@@ -1835,7 +1837,7 @@ public final class MainActivity extends Activity {
         LinearLayout filters = line();
         for (FavoriteTab tab : FavoriteTab.values()) {
             boolean selected = tab == favoriteTab;
-            TextView control = button(tab.label, selected, () -> {
+            TextView control = button(tab.label, false, () -> {
                 if (tab == favoriteTab) return;
                 rememberScroll();
                 favoriteTab = tab;
@@ -2072,8 +2074,6 @@ public final class MainActivity extends Activity {
             TextView choice = (TextView) searchFilters.getChildAt(i);
             boolean selected = filters[i] == destination.filter;
             choice.setSelected(selected);
-            choice.setTextColor(selected ? BACKGROUND : TEXT);
-            choice.setBackground(touch(selected ? ACCENT : SURFACE, 9));
         }
     }
 
@@ -3455,11 +3455,16 @@ public final class MainActivity extends Activity {
 
     private TextView button(String text, boolean primary, Runnable click) {
         TextView view = label(text, 14, primary ? BACKGROUND : TEXT);
+        view.setTextColor(new ColorStateList(BUTTON_STATES, new int[] {DIMMED, ACCENT, primary ? BACKGROUND : TEXT}));
         view.setGravity(Gravity.CENTER);
         view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         view.setPadding(dp(10), 0, dp(10), 0);
         view.setMinWidth(dp(48));
-        view.setBackground(touch(primary ? ACCENT : SURFACE, 9));
+        GradientDrawable fill = new GradientDrawable();
+        fill.setCornerRadius(dp(9));
+        fill.setColor(new ColorStateList(BUTTON_STATES, new int[] {SURFACE, SELECTED_FILL, primary ? ACCENT : SURFACE}));
+        fill.setStroke(dp(1), new ColorStateList(BUTTON_STATES, new int[] {Color.TRANSPARENT, ACCENT, Color.TRANSPARENT}));
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x35B6D7C6), fill, round(Color.WHITE, 9)));
         view.setOnClickListener(v -> click.run());
         view.setFocusable(true);
         view.setAccessibilityDelegate(BUTTON_ACCESSIBILITY);
