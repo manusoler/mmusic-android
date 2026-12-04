@@ -4011,9 +4011,10 @@ public final class MainActivity extends Activity {
         return view;
     }
 
-    // Large fonts can make a single word wider than its button; shrink it instead of breaking it mid-word.
+    // Tags a row of sibling choices whose labels keepWordsWhole shrinks to one shared size.
     private static final Object UNIFORM_WORDS = new Object();
 
+    // Large fonts can make a single word wider than its button; shrink it instead of breaking it mid-word.
     private void keepWordsWhole(TextView view) {
         float preferred = view.getTextSize();
         view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
