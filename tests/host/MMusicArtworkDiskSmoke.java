@@ -30,24 +30,31 @@ public final class MMusicArtworkDiskSmoke {
                     "larger cover expiry");
 
             byte[] large = new byte[ArtworkDownload.MAX_BYTES];
-            for (int i = 0; i < 26; i++) cache.save("account", "cover-" + i, 256, large, now + i + 1);
+            int covers = ArtworkDiskCache.MAX_BYTES / ArtworkDownload.MAX_BYTES + 2;
+            for (int i = 0; i < covers; i++) cache.save("account", "cover-" + i, 256, large, now + i + 1);
             long bytes = 0;
             try (var files = Files.newDirectoryStream(directory)) {
                 for (Path value : files) bytes += Files.size(value);
             }
             require(bytes == ArtworkDiskCache.MAX_BYTES, "byte budget");
-            require(cache.read("account", "cover-0", 256, now + 30) == null, "oldest evicted");
-            require(cache.read("account", "cover-25", 256, now + 30) != null, "newest retained");
-            cache.save("account", "cover-25", 256, art, now + 31);
-            require(Arrays.equals(cache.read("account", "cover-25", 256, now + 31), art), "atomic replacement");
+            long later = now + covers + 1;
+            require(cache.read("account", "cover-0", 256, later) == null, "oldest evicted");
+            require(cache.read("account", "cover-" + (covers - 1), 256, later) != null, "newest retained");
+            require(cache.read("account", "cover-2", 256, later) != null, "recently read cover kept");
+            cache.save("account", "evicts-one", 256, large, later + 1);
+            require(cache.read("account", "cover-2", 256, later + 2) != null, "reading refreshes the cover");
+            require(cache.read("account", "cover-3", 256, later + 2) == null, "least recently used evicted");
+            cache.save("account", "cover-" + (covers - 1), 256, art, later + 3);
+            require(Arrays.equals(cache.read("account", "cover-" + (covers - 1), 256, later + 3), art),
+                    "atomic replacement");
 
             for (int i = 0; i <= ArtworkDiskCache.MAX_ENTRIES; i++) {
-                cache.save("account", "thumbnail-" + i, 128, art, now + 32 + i);
+                cache.save("account", "thumbnail-" + i, 128, art, later + 4 + i);
             }
             try (var files = Files.list(directory)) {
                 require(files.count() == ArtworkDiskCache.MAX_ENTRIES, "entry count budget");
             }
-            saveTogether(cache, reopened, large, now + 1_000);
+            saveTogether(cache, reopened, large, later + ArtworkDiskCache.MAX_ENTRIES + 10);
             try (var files = Files.newDirectoryStream(directory)) {
                 long sharedBytes = 0;
                 int count = 0;

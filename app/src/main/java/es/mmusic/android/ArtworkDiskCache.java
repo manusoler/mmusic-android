@@ -9,17 +9,22 @@ import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 final class ArtworkDiskCache {
     static final int SMALL = 128;
     static final int MEDIUM = 256;
     static final int LARGE = 384;
-    static final int MAX_BYTES = 12 * 1_024 * 1_024;
-    static final int MAX_ENTRIES = 192;
+    // Room for the covers of a library of several hundred albums in the sizes the screens use.
+    static final int MAX_BYTES = 48 * 1_024 * 1_024;
+    static final int MAX_ENTRIES = 1_536;
     private static final long MAX_AGE_MS = TimeUnit.DAYS.toMillis(14);
     private static final String EXTENSION = ".cover";
     private static final Object WRITES = new Object();
+    // Space used per cache directory after the last full scan plus later saves, so most saves skip the scan.
+    private static final Map<Path, long[]> USAGE = new ConcurrentHashMap<>();
     private final Path directory;
 
     private record Entry(Path path, long bytes, long storedAt) {}
@@ -42,7 +47,14 @@ final class ArtworkDiskCache {
             long length = Files.size(file);
             if (length <= 0 || length > ArtworkDownload.MAX_BYTES
                     || expired(Files.getLastModifiedTime(file).toMillis(), now)) return null;
-            return Files.readAllBytes(file);
+            byte[] data = Files.readAllBytes(file);
+            // Mark the cover as recently used so eviction drops the ones nobody looks at first.
+            try {
+                Files.setLastModifiedTime(file, FileTime.fromMillis(now));
+            } catch (IOException ignored) {
+                // A cover that cannot be touched is still valid; it just ages from its last write.
+            }
+            return data;
         } catch (NoSuchFileException absent) {
             return null;
         }
@@ -66,6 +78,12 @@ final class ArtworkDiskCache {
     }
 
     private void makeRoom(Path destination, int newBytes, long now) throws IOException {
+        long[] usage = USAGE.computeIfAbsent(directory, ignored -> new long[] {-1, 0});
+        if (usage[0] >= 0 && usage[0] + newBytes <= MAX_BYTES && usage[1] + 1 <= MAX_ENTRIES) {
+            usage[0] += newBytes;
+            usage[1]++;
+            return;
+        }
         List<Entry> remaining = new ArrayList<>();
         long bytes = newBytes;
         try (var files = Files.newDirectoryStream(directory, "*" + EXTENSION)) {
@@ -92,6 +110,8 @@ final class ArtworkDiskCache {
             Files.deleteIfExists(oldest.path);
             bytes -= oldest.bytes;
         }
+        usage[0] = bytes;
+        usage[1] = remaining.size() - evicted + 1L;
     }
 
     private Path file(String account, String id, int size) {
