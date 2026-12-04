@@ -66,6 +66,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.text.NumberFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -104,6 +105,7 @@ public final class MainActivity extends Activity {
     private static final int SEARCH_DELAY_MS = 350;
     private static final int SEARCH_PAGE = 30;
     private static final int INLINE_QUEUE_SIZE = 64;
+    private static final int QUEUE_ROW_MIN_HEIGHT_DP = 58;
 
     private enum Section {
         ALBUMS("Álbumes"), ARTISTS("Artistas"), FAVORITES("Favoritas"), RANK("Más oídas"), HISTORY("Recientes"),
@@ -268,7 +270,7 @@ public final class MainActivity extends Activity {
             if (events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) {
                 queueRows.updateOrder();
             } else if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
-                queueRows.notifyDataSetChanged();
+                queueRows.updateCurrent();
             }
         }
 
@@ -2760,7 +2762,7 @@ public final class MainActivity extends Activity {
         QueueRows adapter = new QueueRows(player);
         queueRows = adapter;
         queueDialog = new AlertDialog.Builder(this)
-                .setTitle("Cola de reproducción")
+                .setCustomTitle(adapter.header())
                 .setAdapter(adapter, (dialog, position) -> {
                     if (controller != player || position >= adapter.getCount()) return;
                     int index = adapter.mediaIndex(position);
@@ -2784,11 +2786,16 @@ public final class MainActivity extends Activity {
         setQueueSaveEnabled(!savingQueuePlaylist);
         queueDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> showSaveQueuePlaylist(player));
         ListView queueList = queueDialog.getListView();
-        queueList.setSelectionFromTop(adapter.currentRow(), 0);
-        queueDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v ->
-                queueList.setSelectionFromTop(adapter.currentRow(), 0));
+        queueList.setFastScrollEnabled(adapter.getCount() > 40);
+        showCurrentQueueRow(queueList, adapter);
+        queueDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> showCurrentQueueRow(queueList, adapter));
         queueList.setOnItemLongClickListener((parent, view, position, id) ->
                 showQueueActions(player, adapter, position));
+    }
+
+    private void showCurrentQueueRow(ListView queueList, QueueRows adapter) {
+        int current = adapter.currentRow();
+        queueList.setSelectionFromTop(current, current > 0 ? dp(QUEUE_ROW_MIN_HEIGHT_DP) : 0);
     }
 
     private void showSaveQueuePlaylist(MediaController player) {
@@ -2935,19 +2942,46 @@ public final class MainActivity extends Activity {
 
     private final class QueueRows extends BaseAdapter {
         private final Player player;
+        private final NumberFormat numbers = NumberFormat.getIntegerInstance();
         private int[] shuffledIndices;
         private int orderRevision;
+        private TextView status;
 
         QueueRows(Player player) {
             this.player = player;
             updateOrder();
         }
 
+        View header() {
+            LinearLayout header = column();
+            header.setPaddingRelative(dp(24), dp(18), dp(24), dp(10));
+            TextView title = label("Cola de reproducción", 20, TEXT);
+            title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            header.addView(title);
+            status = label("", 13, MUTED);
+            status.setPadding(0, dp(4), 0, 0);
+            header.addView(status);
+            updateStatus();
+            return header;
+        }
+
         void updateOrder() {
             orderRevision++;
             shuffledIndices = player.getShuffleModeEnabled()
                     ? MusicTrack.shuffledIndices(player.getCurrentTimeline()) : null;
+            updateCurrent();
+        }
+
+        void updateCurrent() {
+            updateStatus();
             notifyDataSetChanged();
+        }
+
+        private void updateStatus() {
+            if (status == null || getCount() == 0) return;
+            String mode = shuffledIndices == null ? "En orden" : "Aleatorio";
+            String summary = "Pista " + numbers.format(currentRow() + 1) + " de " + numbers.format(getCount()) + "  ·  " + mode;
+            if (!TextUtils.equals(status.getText(), summary)) status.setText(summary);
         }
 
         int currentRow() {
@@ -2969,27 +3003,46 @@ public final class MainActivity extends Activity {
         @Override public long getItemId(int position) { return mediaIndex(position); }
 
         @Override public View getView(int position, View recycled, ViewGroup parent) {
-            LinearLayout row;
-            if (recycled instanceof LinearLayout) {
-                row = (LinearLayout) recycled;
-            } else {
-                row = column();
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setMinimumHeight(dp(56));
-                row.setPadding(dp(24), dp(6), dp(24), dp(6));
-                row.addView(oneLine("", 16, TEXT));
-                row.addView(oneLine("", 13, MUTED));
-            }
+            QueueRow row = recycled instanceof QueueRow existing ? existing : new QueueRow();
             MediaMetadata metadata = getItem(position).mediaMetadata;
-            TextView title = (TextView) row.getChildAt(0);
-            TextView detail = (TextView) row.getChildAt(1);
             boolean current = mediaIndex(position) == player.getCurrentMediaItemIndex();
+            row.bind(numbers.format(position + 1), metadata, current);
+            return row;
+        }
+    }
+
+    private final class QueueRow extends LinearLayout {
+        private final TextView sequence;
+        private final TextView title;
+        private final TextView detail;
+
+        QueueRow() {
+            super(MainActivity.this);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setMinimumHeight(dp(QUEUE_ROW_MIN_HEIGHT_DP));
+            setPaddingRelative(dp(16), dp(5), dp(20), dp(5));
+            sequence = label("", 13, MUTED);
+            sequence.setGravity(Gravity.CENTER);
+            sequence.setMinWidth(dp(40));
+            sequence.setTypeface(Typeface.MONOSPACE);
+            sequence.setPaddingRelative(dp(4), 0, dp(8), 0);
+            addView(sequence, new LayoutParams(-2, -2));
+            LinearLayout labels = column();
+            title = oneLine("", 16, TEXT);
+            detail = oneLine("", 13, MUTED);
+            labels.addView(title);
+            labels.addView(detail);
+            addView(labels, new LayoutParams(0, -2, 1));
+        }
+
+        void bind(String index, MediaMetadata metadata, boolean current) {
+            sequence.setText(index);
+            sequence.setTextColor(current ? ACCENT : MUTED);
             title.setText(metadata.title);
             title.setTextColor(current ? ACCENT : TEXT);
             CharSequence artist = metadata.artist == null ? "" : metadata.artist;
             detail.setText(current ? (artist.length() == 0 ? "Pista actual" : "Pista actual  ·  " + artist) : artist);
             detail.setVisibility(detail.length() == 0 ? View.GONE : View.VISIBLE);
-            return row;
         }
     }
 

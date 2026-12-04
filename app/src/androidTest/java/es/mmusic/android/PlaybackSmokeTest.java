@@ -129,6 +129,16 @@ public final class PlaybackSmokeTest {
                         assertTrue(!player.getShuffleModeEnabled() && playing(player, SmokeNavidrome.FIRST_ID));
                         assertEquals(SmokeNavidrome.ALBUM_TRACKS, player.getMediaItemCount());
                     });
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        app.onActivity(activity -> {
+                            expandPlayer(activity);
+                            click(described(activity, "Cola de reproducción"));
+                        });
+                        await(app, "position in the full album queue", activity ->
+                                dialogText("Pista 1 de 80  ·  En orden") != null);
+                        interactWithDialog("Cerrar", AccessibilityNodeInfo.ACTION_CLICK, null);
+                        app.onActivity(MainActivity::onBackPressed);
+                    }
 
                     app.onActivity(activity -> click(find(activity.getWindow().getDecorView(), view ->
                             view.isShown() && view.isClickable()
@@ -153,9 +163,7 @@ public final class PlaybackSmokeTest {
                             order.add(track.id());
                         }
                         expectedOrder.set(order);
-                        click(find(activity.getWindow().getDecorView(), view -> view.isShown() && view.isClickable()
-                                && view.getContentDescription() != null
-                                && view.getContentDescription().toString().endsWith("Expandir reproductor")));
+                        expandPlayer(activity);
                         player.pause();
                     });
                     await(app, "paused playback and the timer control", activity ->
@@ -171,6 +179,13 @@ public final class PlaybackSmokeTest {
                     await(app, "disabled timer", activity -> text(activity, "Temporizador") != null);
                     app.onActivity(activity -> click(described(activity, "Cola de reproducción")));
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        await(app, "first shuffled row", activity -> dialogText("Pista 1 de 2  ·  Aleatorio") != null);
+                        app.onActivity(activity -> player.seekToNextMediaItem());
+                        await(app, "queue position updates after changing tracks", activity ->
+                                dialogText("Pista 2 de 2  ·  Aleatorio") != null);
+                        app.onActivity(activity -> player.seekToPreviousMediaItem());
+                        await(app, "return to first shuffled row", activity ->
+                                dialogText("Pista 1 de 2  ·  Aleatorio") != null);
                         selectDialogRow(app, currentSongTitle.get(), true);
                         selectDialogRow(app, "Ver álbum", false);
                         await(app, "album opened directly from the queue", activity -> text(activity, SmokeNavidrome.FIRST) != null);
@@ -253,6 +268,23 @@ public final class PlaybackSmokeTest {
     private static View described(MainActivity activity, String value) {
         return find(activity.getWindow().getDecorView(), view -> view.isShown() && view.isClickable()
                 && TextUtils.equals(view.getContentDescription(), value));
+    }
+
+    private static void expandPlayer(MainActivity activity) {
+        click(find(activity.getWindow().getDecorView(), view -> view.isShown() && view.isClickable()
+                && view.getContentDescription() != null
+                && view.getContentDescription().toString().endsWith("Expandir reproductor")));
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    private static View dialogText(String label) {
+        for (View root : WindowInspector.getGlobalWindowViews()) {
+            if (!root.hasWindowFocus()) continue;
+            View text = find(root, view -> view.isShown() && view instanceof TextView value
+                    && TextUtils.equals(value.getText(), label));
+            if (text != null) return text;
+        }
+        return null;
     }
 
     private static void interactWithDialog(String label, int action, Bundle args) {
