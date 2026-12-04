@@ -3407,6 +3407,8 @@ public final class MainActivity extends Activity {
         // setSingleLine replaces the transformation that hides passwords.
         if ((type & InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_PASSWORD) {
             field.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+            // Password inputs default to a monospace face; keep the form's typeface.
+            field.setTypeface(Typeface.DEFAULT);
         }
         field.setTextSize(16);
         field.setTextColor(TEXT);
