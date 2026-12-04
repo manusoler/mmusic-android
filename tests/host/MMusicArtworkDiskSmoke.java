@@ -20,6 +20,14 @@ public final class MMusicArtworkDiskSmoke {
             require(reopened.read("other", "../cover", 128, now) == null, "account isolation");
             require(reopened.read("account", "../cover", 256, now) == null, "size isolation");
             require(reopened.read("account", "../cover", 128, now + TimeUnit.DAYS.toMillis(15)) == null, "expired image");
+            byte[] fullCover = {4, 5, 6};
+            cache.save("account", "../cover", 384, fullCover, now);
+            require(Arrays.equals(reopened.readAtLeast("account", "../cover", 128, now), art), "prefer exact size");
+            require(Arrays.equals(reopened.readAtLeast("account", "../cover", 256, now), fullCover), "reuse a larger cover");
+            require(reopened.readAtLeast("account", "cover", 256, now) == null, "keep cover identity");
+            require(reopened.readAtLeast("other", "../cover", 256, now) == null, "larger cover account isolation");
+            require(reopened.readAtLeast("account", "../cover", 256, now + TimeUnit.DAYS.toMillis(15)) == null,
+                    "larger cover expiry");
 
             byte[] large = new byte[ArtworkDownload.MAX_BYTES];
             for (int i = 0; i < 26; i++) cache.save("account", "cover-" + i, 256, large, now + i + 1);

@@ -19,8 +19,8 @@ import java.util.concurrent.TimeUnit;
 
 @OptIn(markerClass = UnstableApi.class)
 final class PlaybackArtwork implements BitmapLoader {
-    private static final int SIZE = 256;
-    private static final int[] CACHE_SIZES = {SIZE, 384, 128};
+    private static final int SIZE = ArtworkDiskCache.MEDIUM;
+    private static final int[] CACHE_SIZES = {SIZE, ArtworkDiskCache.LARGE, ArtworkDiskCache.SMALL};
     private final ArtworkDiskCache disk;
     private final ConnectionStore connection;
     private final DataUsage dataUsage;

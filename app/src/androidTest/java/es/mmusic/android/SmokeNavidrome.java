@@ -21,6 +21,7 @@ final class SmokeNavidrome implements AutoCloseable {
     static final String USER = "mmusic-test";
     static final String PASSWORD = "local-test";
     static final String ALBUM = "Álbum de prueba";
+    static final String COVER_ID = "cover-one";
     static final String FIRST = "Primera pista";
     static final String FAVORITE = "Pista favorita";
     static final String FIRST_ID = "track-one";
@@ -124,7 +125,8 @@ final class SmokeNavidrome implements AutoCloseable {
                     + song(FIRST_ID, FIRST, 1, false) + song(SECOND_ID, "Segunda pista", 2, false) + "</album>" : null;
             case "/rest/getArtist.view" -> "artist-one".equals(id)
                     ? "<artist id='artist-one' name='Artista de prueba' albumCount='1'><album id='album-one' name='"
-                    + ALBUM + "' artist='Artista de prueba' year='2021' songCount='2'/></artist>" : null;
+                    + ALBUM + "' artist='Artista de prueba' year='2021' songCount='2' coverArt='" + COVER_ID
+                    + "'/></artist>" : null;
             case "/rest/getStarred2.view" -> "<starred2>" + song(FAVORITE_ID, FAVORITE, 1, true)
                     + song(SECOND_ID, "Otra favorita", 2, true) + "</starred2>";
             default -> null;

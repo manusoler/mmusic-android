@@ -2,6 +2,9 @@ package es.mmusic.android;
 
 import android.content.ComponentName;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.drawable.BitmapDrawable;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.TextUtils;
@@ -23,9 +26,10 @@ import com.google.common.util.concurrent.ListenableFuture;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-import java.util.concurrent.TimeUnit;
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
@@ -46,6 +50,7 @@ public final class PlaybackSmokeTest {
             account.ping();
             new ConnectionStore(context).save(account, SmokeNavidrome.PASSWORD);
             assertTrue(context.getSharedPreferences("library", Context.MODE_PRIVATE).edit().putBoolean("grid", true).commit());
+            seedLargeCover(context, account);
 
             try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
                 await(app, "album in the catalog", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
@@ -56,6 +61,11 @@ public final class PlaybackSmokeTest {
                 app.onActivity(activity -> click(described(activity, "Ver álbumes en lista")));
                 await(app, "artist albums in list mode", activity -> described(activity, "Ver álbumes en cuadrícula") != null
                         && text(activity, SmokeNavidrome.ALBUM) != null);
+                await(app, "larger cached artwork in the compact list", activity ->
+                        find(activity.getWindow().getDecorView(), view -> view.isShown()
+                                && view instanceof AlbumArtwork.CoverView cover
+                                && cover.getDrawable() instanceof BitmapDrawable bitmap
+                                && bitmap.getBitmap().getPixel(0, 0) == Color.BLUE) != null);
                 app.onActivity(activity -> click(described(activity, "Ver álbumes en cuadrícula")));
                 await(app, "restored grid with album year", activity -> text(activity, "2021") != null);
                 app.onActivity(PlaybackSmokeTest::openFirstAlbum);
@@ -111,6 +121,17 @@ public final class PlaybackSmokeTest {
                 }
             }
         }
+    }
+
+    private static void seedLargeCover(Context context, Navidrome account) throws Exception {
+        int size = ArtworkDiskCache.LARGE;
+        Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        bitmap.eraseColor(Color.BLUE);
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, png));
+        bitmap.recycle();
+        ArtworkDiskCache cache = new ArtworkDiskCache(context.getCacheDir().toPath().resolve("artwork"));
+        cache.save(account.identity, SmokeNavidrome.COVER_ID, size, png.toByteArray(), System.currentTimeMillis());
     }
 
     private static boolean playing(MediaController player, String id) {

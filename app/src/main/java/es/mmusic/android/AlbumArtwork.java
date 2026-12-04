@@ -39,6 +39,17 @@ final class AlbumArtwork {
     static final class Cache extends LruCache<Key, Bitmap> {
         Cache() { super(CACHE_BYTES); }
         @Override protected int sizeOf(Key key, Bitmap value) { return value.getAllocationByteCount(); }
+
+        Bitmap atLeast(Key key) {
+            Bitmap bitmap = get(key);
+            if (bitmap != null) return bitmap;
+            for (int size = key.size + ArtworkDiskCache.SMALL; size <= ArtworkDiskCache.LARGE;
+                    size += ArtworkDiskCache.SMALL) {
+                bitmap = get(new Key(key.account, key.id, size));
+                if (bitmap != null) return bitmap;
+            }
+            return null;
+        }
     }
 
     private final Cache images;
@@ -95,7 +106,7 @@ final class AlbumArtwork {
     private void enqueue(CoverView view) {
         Key key = view.key;
         if (!visible || !view.isAttachedToWindow() || key == null || view.request != null) return;
-        Bitmap cached = images.get(key);
+        Bitmap cached = images.atLeast(key);
         if (cached != null) {
             view.show(cached);
             return;
@@ -179,7 +190,7 @@ final class AlbumArtwork {
 
     private Bitmap readCachedCover(Key key) {
         try {
-            byte[] data = disk.read(key.account, key.id, key.size, System.currentTimeMillis());
+            byte[] data = disk.readAtLeast(key.account, key.id, key.size, System.currentTimeMillis());
             return data == null || Thread.currentThread().isInterrupted() ? null : decode(data, key.size);
         } catch (IOException | RuntimeException ignored) {
             return null;
@@ -231,7 +242,8 @@ final class AlbumArtwork {
         }
 
         void bind(Navidrome account, String id, int pixels, boolean download) {
-            int size = pixels <= 128 ? 128 : pixels <= 256 ? 256 : 384;
+            int size = pixels <= ArtworkDiskCache.SMALL ? ArtworkDiskCache.SMALL
+                    : pixels <= ArtworkDiskCache.MEDIUM ? ArtworkDiskCache.MEDIUM : ArtworkDiskCache.LARGE;
             if (account == this.account && this.download == download
                     && (key == null ? id.isEmpty() : key.size == size && key.id.equals(id))) return;
             Key next = id.isEmpty() ? null : new Key(account.identity, id, size);
@@ -257,7 +269,7 @@ final class AlbumArtwork {
 
         private void refresh() {
             if (visible && isAttachedToWindow() && key != null && !displayed) {
-                Bitmap cached = images.get(key);
+                Bitmap cached = images.atLeast(key);
                 if (cached != null) show(cached);
                 else if (request == null) {
                     removeCallbacks(load);

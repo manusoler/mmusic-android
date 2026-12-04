@@ -12,6 +12,9 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 final class ArtworkDiskCache {
+    static final int SMALL = 128;
+    static final int MEDIUM = 256;
+    static final int LARGE = 384;
     static final int MAX_BYTES = 12 * 1_024 * 1_024;
     static final int MAX_ENTRIES = 192;
     private static final long MAX_AGE_MS = TimeUnit.DAYS.toMillis(14);
@@ -23,6 +26,14 @@ final class ArtworkDiskCache {
 
     ArtworkDiskCache(Path directory) {
         this.directory = directory;
+    }
+
+    byte[] readAtLeast(String account, String id, int size, long now) throws IOException {
+        for (int candidate = size; candidate <= LARGE; candidate += SMALL) {
+            byte[] data = read(account, id, candidate, now);
+            if (data != null) return data;
+        }
+        return null;
     }
 
     byte[] read(String account, String id, int size, long now) throws IOException {
