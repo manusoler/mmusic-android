@@ -6,5 +6,8 @@
     <!-- A gear: the sliders it replaced read as "filters". -->
     <path android:strokeColor="#FFFFFF" android:strokeWidth="2"
         android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M12,5.5 A6.5,6.5 0,1 1,12,18.5 A6.5,6.5 0,1 1,12,5.5 Z M12,9.5 A2.5,2.5 0,1 1,12,14.5 A2.5,2.5 0,1 1,12,9.5 Z M18.50,12.00 L21.50,12.00 M16.60,16.60 L18.72,18.72 M12.00,18.50 L12.00,21.50 M7.40,16.60 L5.28,18.72 M5.50,12.00 L2.50,12.00 M7.40,7.40 L5.28,5.28 M12.00,5.50 L12.00,2.50 M16.60,7.40 L18.72,5.28" />
+        android:pathData="M12,6 A6,6 0,1 1,12,18 A6,6 0,1 1,12,6 Z M12,9.5 A2.5,2.5 0,1 1,12,14.5 A2.5,2.5 0,1 1,12,9.5 Z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="3.6"
+        android:strokeLineCap="butt"
+        android:pathData="M17.54,14.30 L20.31,15.44 M14.30,17.54 L15.44,20.31 M9.70,17.54 L8.56,20.31 M6.46,14.30 L3.69,15.44 M6.46,9.70 L3.69,8.56 M9.70,6.46 L8.56,3.69 M14.30,6.46 L15.44,3.69 M17.54,9.70 L20.31,8.56" />
 </vector>
