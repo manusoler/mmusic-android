@@ -3672,7 +3672,8 @@ public final class MainActivity extends Activity {
                     : destination.section == Section.RANK ? String.valueOf(place) : "";
             // Songs, artists and playlists use the same vector icons as the app rather than text glyphs.
             int icon = data.kind == Navidrome.Kind.ARTIST && !indexedArtist ? R.drawable.ic_artists
-                    : playlist ? R.drawable.ic_playlists : song && number.isEmpty() ? R.drawable.ic_note : 0;
+                    : playlist ? R.drawable.ic_playlists
+                    : song && number.isEmpty() || data.kind == Navidrome.Kind.GENRE ? R.drawable.ic_note : 0;
             if (icon != 0) {
                 Drawable symbol = getDrawable(icon).mutate();
                 symbol.setTint(playing ? BACKGROUND : ACCENT);
@@ -3707,7 +3708,7 @@ public final class MainActivity extends Activity {
                 trailing.setTextSize(12);
             } else {
                 boolean artist = data.kind == Navidrome.Kind.ARTIST;
-                tag.setText(icon != 0 ? "" : artist ? group : data.kind == Navidrome.Kind.GENRE ? "♪" : "◉");
+                tag.setText(icon != 0 ? "" : artist ? group : "◉");
                 String description = switch (data.kind) {
                     case ARTIST -> data.count == 1 ? "1 álbum" : data.count + " álbumes";
                     case PLAYLIST -> songCount(data.count) + (data.owner.isEmpty() ? "" : "  ·  " + data.owner);
