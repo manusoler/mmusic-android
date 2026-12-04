@@ -257,6 +257,13 @@ public final class MainActivity extends Activity {
     private MediaController controller;
     private boolean reconnectAttempted;
     private final Runnable reconnectPlayer = this::connectPlayer;
+    // Creating the playback service costs the main thread a few hundred ms, so a restored queue waits for the catalog.
+    private boolean playerAfterFirstContent;
+    private final Runnable connectDeferredPlayer = () -> {
+        if (!playerAfterFirstContent) return;
+        playerAfterFirstContent = false;
+        connectPlayer();
+    };
     private AlertDialog queueDialog, queueTrackDialog;
     private boolean savingQueuePlaylist;
     private TextView queueSaveButton;
@@ -554,7 +561,13 @@ public final class MainActivity extends Activity {
         }
         PlaybackService.checkSavedQueue(savedQueue, account.identity, saved -> main.post(() -> {
             if (started && api == account && (saved || PlaybackService.hasLiveQueue(account.identity))) {
-                connectPlayer();
+                if (firstContentReported) {
+                    connectPlayer();
+                } else {
+                    playerAfterFirstContent = true;
+                    // In case no catalog page gets drawn (an error, the setup screen), do not wait forever.
+                    main.postDelayed(connectDeferredPlayer, 3_000);
+                }
             }
         }));
     }
@@ -1245,6 +1258,10 @@ public final class MainActivity extends Activity {
                     if (content == root && content.isShown() && !firstContentReported && !isDestroyed()) {
                         firstContentReported = true;
                         reportFullyDrawn();
+                        if (playerAfterFirstContent) {
+                            main.removeCallbacks(connectDeferredPlayer);
+                            main.post(connectDeferredPlayer);
+                        }
                     }
                 });
             }
