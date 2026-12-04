@@ -957,6 +957,7 @@ public final class MainActivity extends Activity {
         if (destination.section == Section.SIMILAR && !destination.label.isEmpty()) {
             rootBody.addView(label(destination.label, 16, MUTED));
         }
+        int detailAt = data.parent == null ? -1 : rootBody.getChildCount();
         if (data.parent != null) addDetail(data.parent);
         if (destination.section == Section.ARTIST && !data.items.isEmpty()) {
             LinearLayout albums = line();
@@ -997,7 +998,9 @@ public final class MainActivity extends Activity {
             second.leftMargin = dp(8);
             shuffleButton = button("Aleatorio", false, () -> play(filterable ? rows.items : playable, 0, true));
             actions.addView(shuffleButton, second);
-            rootBody.addView(actions);
+            // The short side pane of a landscape screen would push the actions below its edge, so lead with them.
+            if (listArea != rootBody && detailAt >= 0) rootBody.addView(actions, detailAt);
+            else rootBody.addView(actions);
         }
         if (destination.section == Section.DISCOVERY && !playable.isEmpty()) {
             TextView play = button("Reproducir selección", true, () -> play(playable, 0, false));
