@@ -1076,6 +1076,7 @@ public final class MainActivity extends Activity {
         }
         if (filterable) addTrackFilter(playable, list, rows, playButton, shuffleButton);
         listArea.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        scrollHeaderWithList();
         if (destination.section == Section.ALBUMS || data.more) addPagination();
         reportFirstContent();
     }
@@ -1202,6 +1203,80 @@ public final class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    // The page header rides on top of the list and scrolls away with it, so a tall header (large fonts,
+    // expanded player) never leaves the list with a single visible row.
+    private void scrollHeaderWithList() {
+        AbsListView results = list;
+        int at = rootBody.indexOfChild(results);
+        if (listArea != rootBody || at <= 0) return;
+        View empty = results.getEmptyView();
+        LinearLayout header = column();
+        header.setBackgroundColor(BACKGROUND);
+        ArrayList<View> moved = new ArrayList<>();
+        for (int i = 0; i < at; i++) {
+            View child = rootBody.getChildAt(i);
+            if (child != empty) moved.add(child);
+        }
+        for (View child : moved) {
+            ViewGroup.LayoutParams params = child.getLayoutParams();
+            rootBody.removeView(child);
+            header.addView(child, params);
+        }
+        FrameLayout stack = new FrameLayout(this);
+        rootBody.addView(stack, rootBody.indexOfChild(results), new LinearLayout.LayoutParams(-1, 0, 1));
+        rootBody.removeView(results);
+        stack.addView(results, new FrameLayout.LayoutParams(-1, -1));
+        if (empty != null) {
+            rootBody.removeView(empty);
+            stack.addView(empty, new FrameLayout.LayoutParams(-1, -1));
+        }
+        stack.addView(header, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        Runnable place = () -> {
+            int height = header.getHeight();
+            boolean listed = results.getVisibility() == View.VISIBLE && results.getChildCount() != 0;
+            int hidden = !listed ? 0 : results.getFirstVisiblePosition() > 0 ? height
+                    : results.getPaddingTop() - results.getChildAt(0).getTop();
+            float shift = -Math.max(0, Math.min(hidden, height));
+            if (header.getTranslationY() != shift) header.setTranslationY(shift);
+        };
+        // The list cannot honour a saved position until it knows the header height, so restore it here.
+        Scroll saved = positions.get(scrollKey());
+        boolean[] restored = {false};
+        header.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int padding = view.getHeight() + dp(5);
+            if (results.getPaddingTop() == padding) return;
+            view.post(() -> {
+                if (list != results || results.getPaddingTop() == padding) return;
+                int row;
+                int offset;
+                if (!restored[0]) {
+                    restored[0] = true;
+                    boolean usable = saved != null && trackFilterQuery.isEmpty() && saved.row() < results.getCount();
+                    row = usable ? saved.row() : 0;
+                    offset = usable ? saved.top() : 0;
+                } else {
+                    row = results.getFirstVisiblePosition();
+                    offset = results.getChildCount() == 0 ? 0 : results.getChildAt(0).getTop() - results.getPaddingTop();
+                }
+                results.setPadding(0, padding, 0, dp(4));
+                if (empty != null) empty.setPadding(0, view.getHeight(), 0, 0);
+                // setSelectionFromTop measures from the padding of the last layout, so wait for the new one.
+                results.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                    @Override public void onLayoutChange(View list, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                        results.removeOnLayoutChangeListener(this);
+                        // Leave the layout pass first: a selection set inside it is overridden.
+                        results.post(() -> {
+                            if (results.getCount() > 0) results.setSelectionFromTop(row, offset);
+                            results.post(place);
+                        });
+                    }
+                });
+            });
+        });
+        results.setOnScrollChangeListener((view, x, y, oldX, oldY) -> place.run());
+        stack.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> place.run());
     }
 
     private ListView makeCatalogList() {
