@@ -215,6 +215,7 @@ public final class MainActivity extends Activity {
     private FavoriteTab favoriteTab = FavoriteTab.SONGS;
     private String trackFilterQuery = "";
     private EditText searchInput;
+    private RecentSearches recentSearches;
     private LinearLayout searchFilters, searchBody;
     private final Runnable delayedSearch = this::runSearch;
     private Page page;
@@ -294,6 +295,7 @@ public final class MainActivity extends Activity {
         dataUsage = new DataUsage(this);
         network = getSystemService(ConnectivityManager.class);
         libraryPreferences = getSharedPreferences("library", MODE_PRIVATE);
+        recentSearches = new RecentSearches(libraryPreferences);
         gridAlbums = libraryPreferences.getBoolean("grid", true);
         connecting = true;
         showSetup("Cargando la conexión…");
@@ -948,6 +950,10 @@ public final class MainActivity extends Activity {
             rootBody.addView(play, placement);
         }
         if (visibleItems.isEmpty() && !data.more) {
+            if (destination.section == Section.SEARCH && destination.id.isEmpty() && showRecentSearches()) {
+                reportFirstContent();
+                return;
+            }
             String empty = switch (destination.section) {
                 case SEARCH -> destination.id.isEmpty() ? "Busca un artista, un álbum o una canción."
                         : "No hay resultados para esta búsqueda.";
@@ -997,6 +1003,10 @@ public final class MainActivity extends Activity {
             }
             int trackIndex = discs.trackIndex(position);
             Navidrome.Item item = rows.items.get(trackIndex);
+            if (destination.section == Section.SEARCH) {
+                recentSearches.remember(api.identity, destination.id);
+                hideSearchKeyboard(searchInput);
+            }
             if (destination.section == Section.PLAYLIST_PICKER) {
                 addToServerPlaylist(item);
             } else if (item.kind == Navidrome.Kind.SONG) {
@@ -1624,7 +1634,7 @@ public final class MainActivity extends Activity {
                 history.push(destination);
                 navigate(new Destination(Section.SEARCH, "", "Buscar"), true);
                 EditText query = searchInput;
-                if (query.requestFocus()) query.post(() -> {
+                if (recentSearches.list(api.identity).isEmpty() && query.requestFocus()) query.post(() -> {
                     if (query.isAttachedToWindow()) getSystemService(InputMethodManager.class)
                             .showSoftInput(query, InputMethodManager.SHOW_IMPLICIT);
                 });
@@ -1870,13 +1880,12 @@ public final class MainActivity extends Activity {
         searchInput = input("Artista, álbum o canción", InputType.TYPE_CLASS_TEXT, destination.id);
         EditText query = searchInput;
         query.setSelection(query.length());
-        query.setFilters(new InputFilter[] {new InputFilter.LengthFilter(160)});
+        query.setFilters(new InputFilter[] {new InputFilter.LengthFilter(RecentSearches.MAX_QUERY_LENGTH)});
         query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         search.addView(query, new LinearLayout.LayoutParams(0, dp(52), 1));
         query.setOnEditorActionListener((view, action, event) -> {
             if (action != EditorInfo.IME_ACTION_SEARCH) return false;
-            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(query.getWindowToken(), 0);
-            requestSearch(query.getText().toString(), destination.filter, true);
+            submitSearch(query);
             return true;
         });
         ImageButton clear = iconButton(R.drawable.ic_close, "Borrar búsqueda", () -> {
@@ -1911,6 +1920,53 @@ public final class MainActivity extends Activity {
             }
             @Override public void afterTextChanged(Editable text) {}
         });
+    }
+
+    private boolean showRecentSearches() {
+        List<String> recent = recentSearches.list(api.identity);
+        if (recent.isEmpty()) return false;
+        LinearLayout heading = line();
+        TextView title = label("Búsquedas recientes", 18, TEXT);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView clear = button("Borrar", false, () -> {
+            recentSearches.clear(api.identity);
+            showPage(page);
+        });
+        clear.setContentDescription("Borrar búsquedas recientes");
+        heading.addView(clear, new LinearLayout.LayoutParams(-2, dp(48)));
+        rootBody.addView(heading);
+
+        EditText query = searchInput;
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout terms = column();
+        for (String term : recent) {
+            TextView choice = button(term, false, () -> {
+                query.setText(term);
+                query.setSelection(query.length());
+                submitSearch(query);
+            });
+            choice.setSingleLine(true);
+            choice.setEllipsize(TextUtils.TruncateAt.END);
+            choice.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(48));
+            placement.topMargin = dp(6);
+            terms.addView(choice, placement);
+        }
+        scroll.addView(terms);
+        rootBody.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        return true;
+    }
+
+    private void submitSearch(EditText query) {
+        hideSearchKeyboard(query);
+        String term = query.getText().toString().trim();
+        recentSearches.remember(api.identity, term);
+        requestSearch(term, destination.filter, true);
+    }
+
+    private void hideSearchKeyboard(EditText query) {
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(query.getWindowToken(), 0);
     }
 
     private void updateSearchFilters() {

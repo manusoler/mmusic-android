@@ -24,6 +24,7 @@ final class SmokeNavidrome implements AutoCloseable {
     static final String COVER_ID = "cover-one";
     static final String FIRST = "Primera pista";
     static final String FAVORITE = "Pista favorita";
+    static final String SEARCH_TERM = "prueba";
     static final String FIRST_ID = "track-one";
     static final String SECOND_ID = "track-two";
     static final String FAVORITE_ID = "track-favorite";
@@ -32,6 +33,7 @@ final class SmokeNavidrome implements AutoCloseable {
     private final ServerSocket listener;
     private final Thread worker;
     private volatile List<String> savedSongs = java.util.Collections.emptyList();
+    private volatile int searchRequests;
 
     SmokeNavidrome() throws IOException {
         listener = new ServerSocket(0, 0, InetAddress.getByName("127.0.0.1"));
@@ -54,6 +56,8 @@ final class SmokeNavidrome implements AutoCloseable {
     }
 
     List<String> savedSongs() { return savedSongs; }
+
+    int searchRequests() { return searchRequests; }
 
     private void respond(InputStream input, OutputStream output) throws IOException {
         BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.US_ASCII));
@@ -95,6 +99,10 @@ final class SmokeNavidrome implements AutoCloseable {
             sendXml(output, "<error code='40'/>", false);
         } else if (target[0].equals("/rest/stream.view") && supportedTrack(params.get("id"))) {
             sendAudio(output, range);
+        } else if (target[0].equals("/rest/search3.view") && SEARCH_TERM.equals(params.get("query"))) {
+            searchRequests++;
+            sendXml(output, "<searchResult3><album id='album-one' name='" + ALBUM
+                    + "' artist='Artista de prueba'/></searchResult3>", true);
         } else if (target[0].equals("/rest/createPlaylist.view") && request[0].equals("POST")
                 && "Cola de prueba".equals(params.get("name"))) {
             List<String> ids = new ArrayList<>();

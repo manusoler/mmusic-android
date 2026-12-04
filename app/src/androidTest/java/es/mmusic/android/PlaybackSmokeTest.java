@@ -13,7 +13,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inspector.WindowInspector;
+import android.view.inputmethod.EditorInfo;
 import android.widget.AbsListView;
+import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.TextView;
 
@@ -57,6 +59,33 @@ public final class PlaybackSmokeTest {
 
             try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
                 await(app, "album in the catalog", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
+                app.onActivity(activity -> click(text(activity, "Buscar")));
+                await(app, "search field", activity -> searchField(activity) != null);
+                app.onActivity(activity -> searchField(activity).setText("p"));
+                app.onActivity(MainActivity::onBackPressed);
+                await(app, "back to the catalog", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
+                app.onActivity(activity -> click(text(activity, "Buscar")));
+                await(app, "blank search with no saved partial query", activity ->
+                        text(activity, "Busca un artista, un álbum o una canción.") != null);
+                app.onActivity(activity -> {
+                    EditText query = searchField(activity);
+                    query.setText(SmokeNavidrome.SEARCH_TERM);
+                    query.onEditorAction(EditorInfo.IME_ACTION_SEARCH);
+                });
+                await(app, "search result", activity -> searchField(activity) != null
+                        && text(activity, SmokeNavidrome.ALBUM) != null);
+                app.onActivity(MainActivity::onBackPressed);
+                app.onActivity(activity -> click(text(activity, "Buscar")));
+                await(app, "recent search shortcut", activity -> text(activity, "Búsquedas recientes") != null);
+                app.onActivity(activity -> click(text(activity, SmokeNavidrome.SEARCH_TERM)));
+                await(app, "cached search result", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
+                assertEquals(1, server.searchRequests());
+                app.onActivity(MainActivity::onBackPressed);
+                app.onActivity(activity -> click(text(activity, "Buscar")));
+                await(app, "clear search history action", activity -> described(activity, "Borrar búsquedas recientes") != null);
+                app.onActivity(activity -> click(described(activity, "Borrar búsquedas recientes")));
+                await(app, "search history cleared", activity -> text(activity, "Busca un artista, un álbum o una canción.") != null);
+                app.onActivity(MainActivity::onBackPressed);
                 app.onActivity(PlaybackSmokeTest::openFirstAlbum);
                 await(app, "artist link in the album", activity -> described(activity, "Ver artista Artista de prueba") != null);
                 app.onActivity(activity -> click(described(activity, "Ver artista Artista de prueba")));
@@ -196,6 +225,11 @@ public final class PlaybackSmokeTest {
     private static View text(MainActivity activity, String value) {
         return find(activity.getWindow().getDecorView(), view -> view.isShown()
                 && view instanceof TextView text && TextUtils.equals(text.getText(), value));
+    }
+
+    private static EditText searchField(MainActivity activity) {
+        return (EditText) find(activity.getWindow().getDecorView(), view -> view.isShown()
+                && view instanceof EditText edit && TextUtils.equals(edit.getHint(), "Artista, álbum o canción"));
     }
 
     private static View described(MainActivity activity, String value) {
