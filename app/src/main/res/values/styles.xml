@@ -7,6 +7,21 @@
         <item name="android:statusBarColor">#101719</item>
         <item name="android:navigationBarColor">#101719</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:alertDialogTheme">@style/AppDialog</item>
+    </style>
+    <style name="AppDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_background</item>
+        <item name="android:colorBackground">#101719</item>
+        <item name="android:colorAccent">#C9FA79</item>
+        <item name="android:textColorPrimary">#F0F8F2</item>
+        <item name="android:textColorSecondary">#AEC1BF</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:buttonBarButtonStyle">@style/AppDialogButton</item>
+    </style>
+    <style name="AppDialogButton" parent="android:style/Widget.Material.Button.Borderless.Colored">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">#C9FA79</item>
     </style>
     <style name="AppTheme" parent="Base.AppTheme" />
 </resources>
