@@ -1990,6 +1990,7 @@ public final class MainActivity extends Activity {
         if (destination.section == Section.ALBUMS || destination.section == Section.DISCOVERY
                 || destination.section == Section.SIMILAR) {
             LinearLayout libraryHeading = line();
+            LinearLayout libraryActions = null;
             libraryHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
             if (destination.section == Section.SIMILAR) {
                 libraryHeading.addView(iconButton(R.drawable.ic_refresh, "Actualizar canciones relacionadas",
@@ -1998,9 +1999,16 @@ public final class MainActivity extends Activity {
                         }), new LinearLayout.LayoutParams(dp(48), dp(48)));
             } else {
                 boolean discovery = destination.section == Section.DISCOVERY;
-                libraryHeading.addView(button(discovery ? "Otra selección" : "Canciones al azar", false,
-                        discovery ? this::refreshCurrentPage : this::openDiscovery),
-                        new LinearLayout.LayoutParams(-2, dp(48)));
+                TextView other = button(discovery ? "Otra selección" : "Canciones al azar", false,
+                        discovery ? this::refreshCurrentPage : this::openDiscovery);
+                if (config.fontScale >= 1.3f) {
+                    // Large text would squeeze the title below the size of its own button, so the button gets a row.
+                    LinearLayout below = line();
+                    below.addView(other, new LinearLayout.LayoutParams(-2, -2));
+                    libraryActions = below;
+                } else {
+                    libraryHeading.addView(other, new LinearLayout.LayoutParams(-2, dp(48)));
+                }
                 // The same refresh control as the other lists, instead of only inside the order dialog.
                 if (!discovery) {
                     libraryHeading.addView(iconButton(R.drawable.ic_refresh, "Actualizar álbumes", () -> {
@@ -2009,6 +2017,7 @@ public final class MainActivity extends Activity {
                 }
             }
             rootBody.addView(libraryHeading);
+            if (libraryActions != null) rootBody.addView(libraryActions);
         } else if (destination.section == Section.PLAYLISTS || refreshableTrackList(destination.section)) {
             LinearLayout listHeading = line();
             listHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
@@ -2297,6 +2306,7 @@ public final class MainActivity extends Activity {
         rootBody.addView(clearableField(query, clear, 52));
 
         searchFilters = line();
+        searchFilters.setTag(UNIFORM_WORDS);
         searchFilters.setPadding(0, dp(7), 0, dp(3));
         for (SearchFilter filter : SearchFilter.values()) {
             TextView choice = button(filter.label, false,
@@ -4002,6 +4012,8 @@ public final class MainActivity extends Activity {
     }
 
     // Large fonts can make a single word wider than its button; shrink it instead of breaking it mid-word.
+    private static final Object UNIFORM_WORDS = new Object();
+
     private void keepWordsWhole(TextView view) {
         float preferred = view.getTextSize();
         view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
@@ -4011,15 +4023,28 @@ public final class MainActivity extends Activity {
             if (params == null || params.width == android.view.ViewGroup.LayoutParams.WRAP_CONTENT && !weighted) return;
             int available = view.getWidth() - view.getTotalPaddingLeft() - view.getTotalPaddingRight();
             if (available <= 0) return;
-            android.graphics.Paint paint = new android.graphics.Paint(view.getPaint());
-            paint.setTextSize(preferred);
-            float widest = 0;
-            for (String word : view.getText().toString().split("\\s+")) widest = Math.max(widest, paint.measureText(word));
-            // A small margin keeps the line breaker from splitting a word that only just fits.
-            float fit = available * 0.95f;
-            float size = widest > fit ? Math.max(dp(9), (float) Math.floor(preferred * fit / widest)) : preferred;
-            if (Math.abs(view.getTextSize() - size) >= 1) view.post(() -> view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size));
+            float size = wholeWordSize(view, available, preferred);
+            // Sibling choices (search filters) share one size, so a long label does not look like a lesser option.
+            if (view.getParent() instanceof ViewGroup row && row.getTag() == UNIFORM_WORDS) {
+                for (int i = 0; i < row.getChildCount(); i++) {
+                    if (!(row.getChildAt(i) instanceof TextView sibling) || sibling == view) continue;
+                    int room = sibling.getWidth() - sibling.getTotalPaddingLeft() - sibling.getTotalPaddingRight();
+                    if (room > 0) size = Math.min(size, wholeWordSize(sibling, room, preferred));
+                }
+            }
+            float chosen = size;
+            if (Math.abs(view.getTextSize() - size) >= 1) view.post(() -> view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, chosen));
         });
+    }
+
+    private float wholeWordSize(TextView view, int available, float preferred) {
+        android.graphics.Paint paint = new android.graphics.Paint(view.getPaint());
+        paint.setTextSize(preferred);
+        float widest = 0;
+        for (String word : view.getText().toString().split("\\s+")) widest = Math.max(widest, paint.measureText(word));
+        // A small margin keeps the line breaker from splitting a word that only just fits.
+        float fit = available * 0.95f;
+        return widest > fit ? Math.max(dp(9), (float) Math.floor(preferred * fit / widest)) : preferred;
     }
 
     private ImageButton iconButton(int resource, String description, Runnable click) {
