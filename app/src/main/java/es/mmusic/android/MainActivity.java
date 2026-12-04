@@ -2030,6 +2030,8 @@ public final class MainActivity extends Activity {
                 if (config.fontScale >= 1.3f) {
                     // Large text would squeeze the title below the size of its own button, so the button gets a row.
                     LinearLayout below = line();
+                    // The same 8 dp gap as the other stacked rows of buttons.
+                    below.setPadding(0, 0, 0, dp(8));
                     below.addView(other, new LinearLayout.LayoutParams(-2, -2));
                     libraryActions = below;
                 } else {
