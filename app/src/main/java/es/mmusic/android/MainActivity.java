@@ -1942,14 +1942,18 @@ public final class MainActivity extends Activity {
             if (recent) select(Section.RANK);
         });
         ranking.setSelected(!recent);
-        filters.addView(ranking, new LinearLayout.LayoutParams(0, dp(48), 1));
-        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(48), 1);
+        // Grow with the text (large fonts wrap the longer label) instead of clipping it, as the Favoritas tabs do.
+        ranking.setMinHeight(dp(48));
+        filters.setBaselineAligned(false);
+        filters.addView(ranking, new LinearLayout.LayoutParams(0, -1, 1));
+        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, -1, 1);
         placement.leftMargin = dp(6);
         TextView history = button("Recientes en este móvil", false, () -> {
             if (!recent) select(Section.HISTORY);
             else refreshCurrentPage();
         });
         history.setSelected(recent);
+        history.setMinHeight(dp(48));
         filters.addView(history, placement);
         rootBody.addView(filters);
     }
