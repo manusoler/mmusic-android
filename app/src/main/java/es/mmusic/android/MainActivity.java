@@ -36,6 +36,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -1087,7 +1088,7 @@ public final class MainActivity extends Activity {
 
     private void addTrackFilter(List<Navidrome.Item> tracks, AbsListView results, Rows adapter,
                                 TextView playButton, TextView shuffleButton) {
-        EditText query = input("Filtrar por canción, artista o álbum", InputType.TYPE_CLASS_TEXT, trackFilterQuery);
+        EditText query = input("Filtrar canciones", InputType.TYPE_CLASS_TEXT, trackFilterQuery);
         query.setFilters(new InputFilter[] {new InputFilter.LengthFilter(160)});
         query.setImeOptions(EditorInfo.IME_ACTION_DONE);
         query.setOnEditorActionListener((view, action, event) -> {
@@ -1096,11 +1097,8 @@ public final class MainActivity extends Activity {
             query.clearFocus();
             return true;
         });
-        LinearLayout search = line();
-        search.addView(query, new LinearLayout.LayoutParams(0, dp(48), 1));
         ImageButton clear = iconButton(R.drawable.ic_close, "Borrar filtro", () -> query.setText(""));
-        search.addView(clear, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        rootBody.addView(search);
+        rootBody.addView(clearableField(query, clear, 48));
         TextView empty = label("Ninguna canción coincide con el filtro.", 14, MUTED);
         empty.setGravity(Gravity.CENTER);
         empty.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -1975,13 +1973,11 @@ public final class MainActivity extends Activity {
     }
 
     private void addSearchField() {
-        LinearLayout search = line();
         searchInput = input("Artista, álbum o canción", InputType.TYPE_CLASS_TEXT, destination.id);
         EditText query = searchInput;
         query.setSelection(query.length());
         query.setFilters(new InputFilter[] {new InputFilter.LengthFilter(RecentSearches.MAX_QUERY_LENGTH)});
         query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        search.addView(query, new LinearLayout.LayoutParams(0, dp(52), 1));
         query.setOnEditorActionListener((view, action, event) -> {
             if (action != EditorInfo.IME_ACTION_SEARCH) return false;
             submitSearch(query);
@@ -1993,8 +1989,7 @@ public final class MainActivity extends Activity {
                     .showSoftInput(query, InputMethodManager.SHOW_IMPLICIT);
         });
         clear.setVisibility(query.length() == 0 ? View.INVISIBLE : View.VISIBLE);
-        search.addView(clear, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        rootBody.addView(search);
+        rootBody.addView(clearableField(query, clear, 52));
 
         searchFilters = line();
         searchFilters.setPadding(0, dp(7), 0, dp(3));
@@ -3426,6 +3421,15 @@ public final class MainActivity extends Activity {
             if (showFavorite) bindFavorite(favorite, data);
             caption.setVisibility(caption.length() == 0 ? View.GONE : View.VISIBLE);
         }
+    }
+
+    // The field spans the full width; its clear button sits inside the end of the field.
+    private FrameLayout clearableField(EditText field, ImageButton clear, int height) {
+        FrameLayout frame = new FrameLayout(this);
+        field.setPaddingRelative(dp(12), 0, dp(48), 0);
+        frame.addView(field, new FrameLayout.LayoutParams(-1, dp(height)));
+        frame.addView(clear, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END | Gravity.CENTER_VERTICAL));
+        return frame;
     }
 
     private EditText input(String hint, int type, String value) {
