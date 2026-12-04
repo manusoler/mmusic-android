@@ -3513,6 +3513,11 @@ public final class MainActivity extends Activity {
     private void showTimes(long position, long duration) {
         elapsed.setText(formatTime(position / 1_000));
         time.setText(duration > 0 ? formatTime(duration / 1_000) : "—");
+        // A screen reader would otherwise announce the bar as a bare percentage.
+        if (seek != null && Build.VERSION.SDK_INT >= 30) {
+            seek.setStateDescription(formatTime(position / 1_000)
+                    + (duration > 0 ? " de " + formatTime(duration / 1_000) : ""));
+        }
     }
 
     private void showChromeForKeyboard() {
