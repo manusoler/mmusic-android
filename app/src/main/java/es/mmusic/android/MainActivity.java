@@ -8,6 +8,7 @@ import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.ConnectivityManager;
@@ -2727,7 +2728,9 @@ public final class MainActivity extends Activity {
 
     private void showCurrentTrackActions(AlertDialog dialog, LinearLayout content, Navidrome.Item song) {
         content.removeAllViews();
-        addTrackAction(content, song.starred ? "Quitar de favoritas" : "Añadir a favoritas", () -> {
+        // Same plain rows as the long-press menu of a song, edge to edge like the platform list.
+        content.setPadding(0, dp(2), 0, dp(8));
+        addTrackMenuItem(content, song.starred ? "Quitar de favoritas" : "Añadir a favoritas", () -> {
             if (changingFavorites.contains(new FavoriteKey(song.kind, song.id))) {
                 toast("Actualizando esta canción…");
                 return;
@@ -2735,28 +2738,38 @@ public final class MainActivity extends Activity {
             dialog.dismiss();
             changeFavorite(song);
         });
-        addTrackAction(content, "Añadir a una lista", () -> {
+        addTrackMenuItem(content, "Añadir a una lista", () -> {
             dialog.dismiss();
             openPlaylistPicker(song);
         });
         if (canOpenSongAlbum(song)) {
-            addTrackAction(content, "Ver álbum", () -> {
+            addTrackMenuItem(content, "Ver álbum", () -> {
                 dialog.dismiss();
                 openSongAlbum(song);
             });
         }
         if (canOpenSongArtist(song)) {
-            addTrackAction(content, "Ver artista", () -> {
+            addTrackMenuItem(content, "Ver artista", () -> {
                 dialog.dismiss();
                 openSongArtist(song);
             });
         }
         if (canOpenSimilarSongs(song)) {
-            addTrackAction(content, Section.SIMILAR.label, () -> {
+            addTrackMenuItem(content, Section.SIMILAR.label, () -> {
                 dialog.dismiss();
                 openSimilarSongs(song.artistId, song.artist);
             });
         }
+    }
+
+    private void addTrackMenuItem(LinearLayout content, String text, Runnable action) {
+        TextView item = label(text, 18, TEXT);
+        item.setGravity(Gravity.CENTER_VERTICAL);
+        item.setMinHeight(dp(48));
+        item.setPadding(dp(24), dp(12), dp(24), dp(12));
+        item.setBackground(new RippleDrawable(ColorStateList.valueOf(0x35B6D7C6), null, new ColorDrawable(Color.WHITE)));
+        item.setOnClickListener(view -> action.run());
+        content.addView(item, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void addTrackAction(LinearLayout content, String label, Runnable action) {
