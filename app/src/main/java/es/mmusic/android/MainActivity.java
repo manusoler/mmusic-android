@@ -2432,11 +2432,15 @@ public final class MainActivity extends Activity {
                 if (failure != null) {
                     connectionFailed(button, status, failure);
                 } else {
-                    cancelQueuePreparation();
-                    pendingPlayback = null;
-                    if (controller != null) {
-                        controller.stop();
-                        controller.clearMediaItems();
+                    // The queue belongs to an account: keep it when the same account is saved again.
+                    boolean sameAccount = api != null && api.identity.equals(account.identity);
+                    if (!sameAccount) {
+                        cancelQueuePreparation();
+                        pendingPlayback = null;
+                        if (controller != null) {
+                            controller.stop();
+                            controller.clearMediaItems();
+                        }
                     }
                     persistConnection(account, password, button, status);
                 }
