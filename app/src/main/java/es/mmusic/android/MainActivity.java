@@ -1542,7 +1542,7 @@ public final class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this).setTitle(item.name)
                 .setItems(trackActionLabels(actions), (dialog, option) -> actions.get(option).invoke.run())
-                .setNegativeButton("Cancelar", null)
+                .setNegativeButton("Cerrar", null)
                 .show();
     }
 
@@ -2263,7 +2263,7 @@ public final class MainActivity extends Activity {
                     } else {
                         showDataSavings();
                     }
-                }).show();
+                }).setNegativeButton("Cerrar", null).show();
     }
 
     private void showDataSavings() {
@@ -2617,7 +2617,7 @@ public final class MainActivity extends Activity {
         Uri uri = current.requestMetadata.mediaUri;
         if (uri == null || !api.identity.equals(uri.getAuthority())) return;
         LinearLayout content = column();
-        content.setPadding(dp(20), dp(10), dp(20), dp(8));
+        content.setPadding(dp(24), dp(10), dp(24), dp(8));
         String title = TextUtils.isEmpty(current.mediaMetadata.title) ? "Canción actual"
                 : current.mediaMetadata.title.toString();
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(lyrics ? "Letra · " + title : title).setView(content)
@@ -2745,7 +2745,7 @@ public final class MainActivity extends Activity {
 
         @Override public View getView(int position, View recycled, ViewGroup parent) {
             TextView line = recycled == null ? label("", 17, TEXT) : (TextView) recycled;
-            line.setPadding(dp(6), dp(10), dp(6), dp(10));
+            line.setPadding(0, dp(10), 0, dp(10));
             line.setMinHeight(dp(48));
             boolean active = position == current;
             line.setText(getItem(position).text());
@@ -3222,7 +3222,7 @@ public final class MainActivity extends Activity {
                     }
                     actions.get(option).invoke.run();
                 })
-                .setNegativeButton("Cancelar", null)
+                .setNegativeButton("Cerrar", null)
                 .setOnDismissListener(dialog -> {
                     if (queueTrackDialog == dialog) queueTrackDialog = null;
                 })
@@ -3263,8 +3263,8 @@ public final class MainActivity extends Activity {
         LinearLayout header() {
             LinearLayout header = column();
             header.setPaddingRelative(dp(24), dp(18), dp(24), dp(10));
+            // Same title weight as the other dialogs.
             TextView title = label("Cola de reproducción", 20, TEXT);
-            title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             header.addView(title);
             status = label("", 13, MUTED);
             status.setPadding(0, dp(4), 0, 0);
