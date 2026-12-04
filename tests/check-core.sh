@@ -25,6 +25,7 @@ fi
     "$sources/ArtworkDiskCache.java" \
     "$sources/CatalogItems.java" \
     "$sources/FavoriteItems.java" \
+    "$sources/FavoritePreviewStore.java" \
     "$sources/ArtistIndex.java" \
     "$sources/ListeningHistory.java" \
     "$sources/QueueOrder.java" \
@@ -37,6 +38,6 @@ fi
     "$tests"/*.java
 
 # The HTTP suites install JVM-global URL handlers, so use a separate process for each suite.
-for suite in AlbumPreview Api Artwork ArtworkDisk Cancellation Catalog ListeningHistory Queue QueueOrder SleepTimer StreamRetry TrackFilter; do
+for suite in AlbumPreview Api Artwork ArtworkDisk Cancellation Catalog FavoritePreview ListeningHistory Queue QueueOrder SleepTimer StreamRetry TrackFilter; do
     "$java" -cp "$classes" "es.mmusic.android.MMusic${suite}Smoke"
 done

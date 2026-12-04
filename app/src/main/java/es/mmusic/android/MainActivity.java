@@ -182,6 +182,7 @@ public final class MainActivity extends Activity {
     private CatalogMemory memory;
     private AlbumArtwork artwork;
     private AlbumPreviewStore albumPreview;
+    private FavoritePreviewStore favoritePreview;
     private ListeningHistory listeningHistory;
     private QueueStore savedQueue;
     private TextView previewNotice, newPlaylistButton;
@@ -292,6 +293,7 @@ public final class MainActivity extends Activity {
         artwork = new AlbumArtwork(main, memory.covers, memory.diskCovers, disconnects);
         Path localFiles = getNoBackupFilesDir().toPath();
         albumPreview = new AlbumPreviewStore(localFiles);
+        favoritePreview = new FavoritePreviewStore(localFiles);
         listeningHistory = new ListeningHistory(localFiles);
         savedQueue = new QueueStore(localFiles);
         store = memory.connection;
@@ -735,16 +737,27 @@ public final class MainActivity extends Activity {
         int offset = append ? ((CatalogItems) page.items).nextOffset() : 0;
         Navidrome.AlbumOrder previewOrder = !append && target.section == Section.ALBUMS
                 ? Navidrome.AlbumOrder.read(target.id) : null;
+        boolean readFavoritePreview = target.section == Section.FAVORITES && page == null;
         loadTask = catalog.submit(() -> {
             try {
                 AlbumPreviewStore.Snapshot preview = previewOrder == null ? null
                         : displayAlbumPreview(account.identity, previewOrder, generation);
+                if (readFavoritePreview) displayFavoritePreview(account.identity, generation);
                 Page result = fetch(account, target, offset);
                 main.post(() -> {
                     if (loadGeneration != generation || isDestroyed()) return;
                     loadTask = null;
                     loadCancellation = null;
                     pendingLoad = null;
+                    if (target.section == Section.FAVORITES) {
+                        changes.execute(() -> {
+                            try {
+                                favoritePreview.save(account.identity, result.items);
+                            } catch (IOException ignored) {
+                                // The server results remain available in memory.
+                            }
+                        });
+                    }
                     Page loaded = applyCatalogPage(target, result, append);
                     if (target.section != Section.HISTORY && target.section != Section.PLAYLIST_PICKER) {
                         pages.put(target, loaded);
@@ -813,8 +826,23 @@ public final class MainActivity extends Activity {
 
     private void updatePreviewNotice() {
         boolean loading = loadTask != null;
-        previewNotice.setText(loading ? "Catálogo guardado · Actualizando…" : "Catálogo guardado · Reintentar");
+        String title = destination.section == Section.FAVORITES ? "Favoritas guardadas" : "Catálogo guardado";
+        previewNotice.setText(title + (loading ? " · Actualizando…" : " · Reintentar"));
         previewNotice.setEnabled(!loading);
+    }
+
+    private void displayFavoritePreview(String account, int generation) {
+        try {
+            List<Navidrome.Item> items = favoritePreview.load(account);
+            if (items == null) return;
+            main.post(() -> {
+                if (loadGeneration == generation && !isDestroyed() && page == null) {
+                    showPage(new Page(null, items, false, 0, true, ArtistIndex.EMPTY));
+                }
+            });
+        } catch (IOException ignored) {
+            // A damaged preview does not prevent loading favorites from Navidrome.
+        }
     }
 
     private Page applyCatalogPage(Destination target, Page result, boolean append) {
@@ -888,7 +916,7 @@ public final class MainActivity extends Activity {
         page = data;
         prepareResults();
         if (data.saved) {
-            previewNotice = button("Catálogo guardado", false, () -> {
+            previewNotice = button("", false, () -> {
                 if (loadTask != null) return;
                 load(LoadMode.FIRST_PAGE);
                 updatePreviewNotice();
@@ -1300,6 +1328,13 @@ public final class MainActivity extends Activity {
                     toast(failure);
                 } else {
                     item.starred = enable;
+                    changes.execute(() -> {
+                        try {
+                            favoritePreview.update(account.identity, item, enable);
+                        } catch (IOException ignored) {
+                            // The server has already applied the favorite change.
+                        }
+                    });
                     if (page != null) reflectFavorite(page, item, enable);
                     for (Page cached : pages.snapshot().values()) {
                         if (cached != page) reflectFavorite(cached, item, enable);
@@ -1329,8 +1364,8 @@ public final class MainActivity extends Activity {
         if (favorites != null) {
             List<Navidrome.Item> updated = FavoriteItems.update(favorites.items, item, enabled);
             if (updated != favorites.items) {
-                Page adjusted = new Page(favorites.parent, updated, false, favorites.loadedAt);
-                pages.put(FAVORITES_PAGE, adjusted);
+                Page adjusted = new Page(favorites.parent, updated, false, favorites.loadedAt, favorites.saved, ArtistIndex.EMPTY);
+                if (!favorites.saved) pages.put(FAVORITES_PAGE, adjusted);
                 if (visible) {
                     rememberScroll();
                     showPage(adjusted);

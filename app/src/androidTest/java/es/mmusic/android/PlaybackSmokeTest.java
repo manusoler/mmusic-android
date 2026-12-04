@@ -212,6 +212,18 @@ public final class PlaybackSmokeTest {
                     app.onActivity(activity -> MediaController.releaseFuture(session.get()));
                 }
             }
+            server.makeFavoritesUnavailable();
+            try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
+                await(app, "catalog after relaunch", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
+                app.onActivity(activity -> click(described(activity, "Favoritas")));
+                await(app, "saved favorites after a failed server request", activity ->
+                        text(activity, "Favoritas guardadas · Reintentar") != null
+                                && text(activity, SmokeNavidrome.FAVORITE) != null);
+                app.onActivity(activity -> click(text(activity, "Álbumes")));
+                await(app, "saved favorite albums", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
+                app.onActivity(activity -> click(text(activity, "Artistas")));
+                await(app, "saved favorite artists", activity -> text(activity, "Artista de prueba") != null);
+            }
         }
     }
 

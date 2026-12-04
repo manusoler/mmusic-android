@@ -111,7 +111,12 @@ final class Navidrome {
         }
 
         Item(QueueStore.Track stored) {
-            kind = Kind.SONG;
+            this(Kind.SONG, stored, 0, 0, 0);
+            starred = false;
+        }
+
+        Item(Kind kind, QueueStore.Track stored, int count, int year, int seconds) {
+            this.kind = kind;
             id = stored.id();
             name = stored.title();
             artist = stored.artist();
@@ -120,9 +125,13 @@ final class Navidrome {
             artistId = stored.artistId();
             albumId = stored.albumId();
             owner = "";
-            count = year = seconds = disc = track = 0;
+            this.count = count;
+            this.year = year;
+            this.seconds = seconds;
+            disc = track = 0;
             plays = 0;
             readOnly = false;
+            starred = true;
         }
 
         Item(String genre, int songCount) {

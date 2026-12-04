@@ -35,6 +35,7 @@ final class SmokeNavidrome implements AutoCloseable {
     private final Thread worker;
     private volatile List<String> savedSongs = java.util.Collections.emptyList();
     private volatile int searchRequests;
+    private volatile boolean favoriteRequestsUnavailable;
     private volatile long shortWaitSentAt;
     private volatile long successfulRetryAt;
     private int firstTrackRequests;
@@ -62,6 +63,8 @@ final class SmokeNavidrome implements AutoCloseable {
     List<String> savedSongs() { return savedSongs; }
 
     int searchRequests() { return searchRequests; }
+
+    void makeFavoritesUnavailable() { favoriteRequestsUnavailable = true; }
 
     long shortWaitNanos() { return successfulRetryAt - shortWaitSentAt; }
 
@@ -105,6 +108,8 @@ final class SmokeNavidrome implements AutoCloseable {
             sendXml(output, "<error code='40'/>", false);
         } else if (target[0].equals("/rest/stream.view") && supportedTrack(params.get("id"))) {
             sendStream(output, params.get("id"), range);
+        } else if (target[0].equals("/rest/getStarred2.view") && favoriteRequestsUnavailable) {
+            write(output, "503 Service Unavailable", "text/plain", "", new byte[0], 0);
         } else if (target[0].equals("/rest/search3.view") && SEARCH_TERM.equals(params.get("query"))) {
             searchRequests++;
             sendXml(output, "<searchResult3><album id='album-one' name='" + ALBUM
@@ -140,7 +145,9 @@ final class SmokeNavidrome implements AutoCloseable {
                     + ALBUM + "' artist='Artista de prueba' year='2021' songCount='" + ALBUM_TRACKS + "' coverArt='" + COVER_ID
                     + "'/></artist>" : null;
             case "/rest/getStarred2.view" -> "<starred2>" + song(FAVORITE_ID, FAVORITE, 1, true)
-                    + song(SECOND_ID, "Otra favorita", 2, true) + "</starred2>";
+                    + song(SECOND_ID, "Otra favorita", 2, true)
+                    + "<album id='album-one' name='" + ALBUM + "' artist='Artista de prueba' starred='2026-01-01'/>"
+                    + "<artist id='artist-one' name='Artista de prueba' starred='2026-01-01'/></starred2>";
             default -> null;
         };
     }
