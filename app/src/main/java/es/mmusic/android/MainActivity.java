@@ -234,7 +234,7 @@ public final class MainActivity extends Activity {
     private LinearLayout playerHeader, trackSummary, transport;
     private boolean compactPlayer, stackedPlayerHeader;
     private AlbumArtwork.CoverView playerCover;
-    private TextView playerTitle, playerSubtitle, time;
+    private TextView playerTitle, playerSubtitle, elapsed, time;
     private ImageButton shuffleToggle, repeatToggle, playToggle, playerPrevious, playerNext;
     private TextView sleepTimerToggle;
     private long displayedTimerMinutes;
@@ -2404,17 +2404,29 @@ public final class MainActivity extends Activity {
             }
         });
         seekPanel.addView(seek, new LinearLayout.LayoutParams(-1, dp(40)));
+        // Elapsed and total time sit under the ends of the track they describe.
+        LinearLayout times = line();
+        times.setPadding(seek.getPaddingLeft(), 0, seek.getPaddingRight(), 0);
+        elapsed = label("", 13, MUTED);
         time = label("", 13, MUTED);
         time.setGravity(Gravity.END);
-        time.setPadding(dp(6), 0, dp(7), dp(3));
-        LinearLayout playbackInfo = line();
+        times.addView(elapsed, new LinearLayout.LayoutParams(0, -2, 1));
+        times.addView(time, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams timesPlacement = new LinearLayout.LayoutParams(-1, -2);
+        timesPlacement.topMargin = -dp(6);
+        seekPanel.addView(times, timesPlacement);
         displayedTimerMinutes = 0;
         sleepTimerToggle = button("Temporizador", false, this::showSleepTimer);
         sleepTimerToggle.setMinHeight(dp(48));
         sleepTimerToggle.setMaxLines(2);
-        playbackInfo.addView(sleepTimerToggle, new LinearLayout.LayoutParams(0, -2, 1));
-        playbackInfo.addView(time, new LinearLayout.LayoutParams(0, -2, 1));
-        seekPanel.addView(playbackInfo);
+        sleepTimerToggle.setPadding(dp(12), 0, dp(14), 0);
+        sleepTimerToggle.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_timer, 0, 0, 0);
+        sleepTimerToggle.setCompoundDrawablePadding(dp(8));
+        sleepTimerToggle.setCompoundDrawableTintList(sleepTimerToggle.getTextColors());
+        LinearLayout.LayoutParams timerPlacement = new LinearLayout.LayoutParams(-2, -2);
+        timerPlacement.topMargin = dp(6);
+        timerPlacement.gravity = Gravity.START;
+        seekPanel.addView(sleepTimerToggle, timerPlacement);
 
         LinearLayout controls = line();
         shuffleToggle = addPlaybackAction(controls, R.drawable.ic_shuffle, "Activar el modo aleatorio", () -> {
@@ -2705,7 +2717,7 @@ public final class MainActivity extends Activity {
         if (minutes != displayedTimerMinutes) {
             displayedTimerMinutes = minutes;
             sleepTimerToggle.setText(minutes == 0 ? "Temporizador" : "Temporizador · " + minutes + " min");
-            sleepTimerToggle.setTextColor(minutes == 0 ? TEXT : ACCENT);
+            sleepTimerToggle.setSelected(minutes != 0);
         }
         long delay = SleepTimer.untilMinuteChanges(deadline, now);
         if (delay > 0) main.postDelayed(sleepTimerLabel, delay);
@@ -3174,7 +3186,8 @@ public final class MainActivity extends Activity {
     }
 
     private void showTimes(long position, long duration) {
-        time.setText(formatTime(position / 1_000) + " / " + (duration > 0 ? formatTime(duration / 1_000) : "—"));
+        elapsed.setText(formatTime(position / 1_000));
+        time.setText(duration > 0 ? formatTime(duration / 1_000) : "—");
     }
 
     private void showChromeForKeyboard() {
