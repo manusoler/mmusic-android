@@ -3588,6 +3588,7 @@ public final class MainActivity extends Activity {
                 if (mixed) description = "Canción" + (description.isEmpty() ? "" : "  ·  " + description);
                 caption.setText(description);
                 trailing.setText(data.seconds > 0 ? formatTime(data.seconds) : "");
+                trailing.setTextSize(12);
             } else {
                 boolean artist = data.kind == Navidrome.Kind.ARTIST;
                 tag.setText(icon != 0 ? "" : artist ? group : data.kind == Navidrome.Kind.GENRE ? "♪" : "◉");
@@ -3602,7 +3603,10 @@ public final class MainActivity extends Activity {
                     if (!type.isEmpty()) description = type + (description.isEmpty() ? "" : "  ·  " + description);
                 }
                 caption.setText(description);
-                trailing.setText("›  ");
+                // In the playlist picker a tap adds the song instead of opening the list.
+                boolean adds = destination.section == Section.PLAYLIST_PICKER;
+                trailing.setText(adds ? "+  " : "›  ");
+                trailing.setTextSize(adds ? 22 : 12);
             }
             boolean showFavorite = song && destination.section != Section.HISTORY
                     || destination.section == Section.FAVORITES;
