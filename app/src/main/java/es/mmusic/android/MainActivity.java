@@ -3531,6 +3531,8 @@ public final class MainActivity extends Activity {
             addView(labels, new LayoutParams(0, -2, 1));
             trailing = label("", 12, MUTED);
             trailing.setGravity(Gravity.CENTER);
+            // Keep a truncated title («…») visibly apart from the duration.
+            trailing.setPaddingRelative(dp(8), 0, 0, 0);
             addView(trailing, new LayoutParams(-2, dp(42)));
             favorite = iconButton(R.drawable.ic_favorites, "Añadir a favoritas", () -> changeFavorite(item));
             favorite.setFocusable(false);
