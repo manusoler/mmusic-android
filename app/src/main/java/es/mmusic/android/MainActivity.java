@@ -240,6 +240,8 @@ public final class MainActivity extends Activity {
     // Hidden while the keyboard is open so search results and filtered lists keep the space.
     private View navigationBar;
     private boolean keyboardShown;
+    // The big Buscar title: it gives way to results while the keyboard takes half the screen.
+    private TextView searchHeading;
     private LinearLayout playerHeader, trackSummary, transport;
     private boolean compactPlayer, stackedPlayerHeader;
     private AlbumArtwork.CoverView playerCover;
@@ -1983,6 +1985,8 @@ public final class MainActivity extends Activity {
         keepWordsWhole(heading);
         // Screen readers can jump between headings to find their way around a page.
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        searchHeading = destination.section == Section.SEARCH ? heading : null;
+        if (searchHeading != null && keyboardShown) searchHeading.setVisibility(View.GONE);
         if (destination.section == Section.ALBUMS || destination.section == Section.DISCOVERY
                 || destination.section == Section.SIMILAR) {
             LinearLayout libraryHeading = line();
@@ -3615,6 +3619,7 @@ public final class MainActivity extends Activity {
 
     private void showChromeForKeyboard() {
         if (navigationBar != null) navigationBar.setVisibility(keyboardShown ? View.GONE : View.VISIBLE);
+        if (searchHeading != null) searchHeading.setVisibility(keyboardShown ? View.GONE : View.VISIBLE);
         if (playerPanel != null) playerPanel.setVisibility(playerVisible() ? View.VISIBLE : View.GONE);
     }
 
