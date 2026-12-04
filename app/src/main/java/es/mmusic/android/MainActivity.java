@@ -261,7 +261,8 @@ public final class MainActivity extends Activity {
     private TextView queueSaveButton;
     private LinearLayout queueUndo;
     private final Runnable hideQueueUndo = () -> {
-        if (queueUndo != null) queueUndo.setVisibility(View.GONE);
+        // Once shown, the bar keeps its room so the queue does not move under a finger.
+        if (queueUndo != null) queueUndo.setVisibility(View.INVISIBLE);
     };
     private AlertDialog httpWarning;
     private QueueRows queueRows;
@@ -3158,7 +3159,7 @@ public final class MainActivity extends Activity {
         bar.addView(removed, new LinearLayout.LayoutParams(0, -2, 1));
         bar.addView(button("Deshacer", false, () -> {
             main.removeCallbacks(hideQueueUndo);
-            bar.setVisibility(View.GONE);
+            bar.setVisibility(View.INVISIBLE);
             if (controller == player) player.addMediaItem(Math.min(index, player.getMediaItemCount()), item);
         }), new LinearLayout.LayoutParams(-2, dp(48)));
         bar.setVisibility(View.VISIBLE);
