@@ -257,6 +257,10 @@ public final class MainActivity extends Activity {
     private AlertDialog queueDialog, queueTrackDialog;
     private boolean savingQueuePlaylist;
     private TextView queueSaveButton;
+    private LinearLayout queueUndo;
+    private final Runnable hideQueueUndo = () -> {
+        if (queueUndo != null) queueUndo.setVisibility(View.GONE);
+    };
     private AlertDialog httpWarning;
     private QueueRows queueRows;
     private AlertDialog trackDialog;
@@ -3039,6 +3043,11 @@ public final class MainActivity extends Activity {
         second.leftMargin = dp(8);
         actions.addView(queueSaveButton, second);
         header.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+        // A removed track can be put back for a few seconds, in case the tap was a mistake.
+        queueUndo = line();
+        queueUndo.setVisibility(View.GONE);
+        queueUndo.setPadding(0, dp(8), 0, 0);
+        header.addView(queueUndo, new LinearLayout.LayoutParams(-1, -2));
         queueDialog = new AlertDialog.Builder(this)
                 .setCustomTitle(header)
                 .setAdapter(adapter, (dialog, position) -> {
@@ -3058,6 +3067,8 @@ public final class MainActivity extends Activity {
             queueDialog = null;
             queueRows = null;
             queueSaveButton = null;
+            queueUndo = null;
+            main.removeCallbacks(hideQueueUndo);
         });
         queueDialog.show();
         setQueueSaveEnabled(!savingQueuePlaylist);
@@ -3068,6 +3079,25 @@ public final class MainActivity extends Activity {
         queueList.setOnItemLongClickListener((parent, view, position, id) ->
                 showQueueActions(player, adapter, position));
         adapter.onMore = row -> showQueueActions(player, adapter, row);
+    }
+
+    private void removeQueuedTrack(MediaController player, int index, MediaItem item) {
+        player.removeMediaItem(index);
+        LinearLayout bar = queueUndo;
+        if (bar == null) return;
+        bar.removeAllViews();
+        CharSequence title = item.mediaMetadata.title;
+        TextView removed = oneLine("Quitada: " + (TextUtils.isEmpty(title) ? "canción" : title), 14, MUTED);
+        bar.addView(removed, new LinearLayout.LayoutParams(0, -2, 1));
+        bar.addView(button("Deshacer", false, () -> {
+            main.removeCallbacks(hideQueueUndo);
+            bar.setVisibility(View.GONE);
+            if (controller == player) player.addMediaItem(Math.min(index, player.getMediaItemCount()), item);
+        }), new LinearLayout.LayoutParams(-2, dp(48)));
+        bar.setVisibility(View.VISIBLE);
+        bar.announceForAccessibility(removed.getText() + ". Deshacer disponible");
+        main.removeCallbacks(hideQueueUndo);
+        main.postDelayed(hideQueueUndo, 8_000);
     }
 
     private void showCurrentQueueRow(ListView queueList, QueueRows adapter) {
@@ -3178,7 +3208,7 @@ public final class MainActivity extends Activity {
         if (uri != null && index != player.getCurrentMediaItemIndex()) {
             actions.add(new TrackAction("Mover después de la pista actual", () -> moveQueuedTrackNext(player, index, uri)));
         }
-        actions.add(new TrackAction("Quitar de la cola", () -> player.removeMediaItem(index)));
+        actions.add(new TrackAction("Quitar de la cola", () -> removeQueuedTrack(player, index, item)));
         if (uri != null && api.identity.equals(uri.getAuthority())) {
             AlertDialog origin = queueDialog;
             addSongNavigation(actions, new Navidrome.Item(MusicTrack.describe(item)), origin::dismiss);
