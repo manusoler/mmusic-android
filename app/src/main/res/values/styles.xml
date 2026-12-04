@@ -1,6 +1,6 @@
 <resources>
     <color name="launcher_background">#C9FA79</color>
-    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+    <style name="Base.AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#101719</item>
         <item name="android:colorAccent">#C9FA79</item>
@@ -8,4 +8,5 @@
         <item name="android:navigationBarColor">#101719</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
+    <style name="AppTheme" parent="Base.AppTheme" />
 </resources>
