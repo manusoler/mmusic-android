@@ -1279,9 +1279,15 @@ public final class MainActivity extends Activity {
         // The list cannot honour a saved position until it knows the header height, so restore it here.
         Scroll saved = positions.get(scrollKey());
         boolean[] restored = {false};
+        // True once the list has the header's padding and has been scrolled into place.
+        boolean[] settled = {false};
         header.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             int padding = view.getHeight() + dp(5);
-            if (results.getPaddingTop() == padding) return;
+            if (results.getPaddingTop() == padding) {
+                settled[0] = true;
+                return;
+            }
+            settled[0] = false;
             view.post(() -> {
                 if (list != results || results.getPaddingTop() == padding) return;
                 int row = results.getFirstVisiblePosition();
@@ -1319,6 +1325,7 @@ public final class MainActivity extends Activity {
                                 if (results.getFirstVisiblePosition() == before && index >= 0) break;
                             }
                             place.run();
+                            settled[0] = true;
                         });
                     }
                 });
@@ -1326,6 +1333,21 @@ public final class MainActivity extends Activity {
         });
         results.setOnScrollChangeListener((view, x, y, oldX, oldY) -> place.run());
         stack.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> place.run());
+        // Until the list is padded by the header's height, a frame would show rows under the header and then jump.
+        android.view.ViewTreeObserver.OnPreDrawListener[] guard = new android.view.ViewTreeObserver.OnPreDrawListener[1];
+        int[] skipped = {0};
+        // The window's own observer: a detached view's observer would never release the listener.
+        android.view.ViewTreeObserver observer = getWindow().getDecorView().getViewTreeObserver();
+        guard[0] = () -> {
+            boolean ready = header.getHeight() > 0 && settled[0];
+            // Never hold the screen for long: give up after a few frames.
+            if (ready || list != results || ++skipped[0] > 5) {
+                if (observer.isAlive()) observer.removeOnPreDrawListener(guard[0]);
+                return true;
+            }
+            return false;
+        };
+        observer.addOnPreDrawListener(guard[0]);
     }
 
     private ListView makeCatalogList() {
