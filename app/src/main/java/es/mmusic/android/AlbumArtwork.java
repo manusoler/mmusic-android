@@ -78,14 +78,14 @@ final class AlbumArtwork {
 
     private void updateRequests() {
         for (CoverView view : attached) {
-            view.cancel();
+            view.cancel(true);
             if (visible) view.refresh();
         }
     }
 
     void clear() {
         for (CoverView view : attached) {
-            view.cancel();
+            view.cancel(true);
             view.placeholder();
         }
         images.evictAll();
@@ -130,12 +130,14 @@ final class AlbumArtwork {
         }
     }
 
-    private void unsubscribe(CoverView view) {
+    private void unsubscribe(CoverView view, boolean force) {
         Request request = view.request;
         if (request == null) return;
         view.request = null;
         request.targets.remove(view);
-        if (request.targets.isEmpty()) {
+        // A download already on the wire is cheaper to finish and keep than to fetch again later,
+        // so recycling a row during a fling only drops requests that are still waiting.
+        if (request.targets.isEmpty() && (force || !request.fetch.network || !request.started)) {
             requests.remove(request.fetch);
             if (request.cancellation != null) request.cancellation.cancel();
             request.task.cancel(true);
@@ -148,11 +150,13 @@ final class AlbumArtwork {
         final Set<CoverView> targets = new LinkedHashSet<>();
         final FutureTask<Void> task;
         final RequestCancellation cancellation;
+        volatile boolean started;
 
         Request(Fetch fetch, Navidrome account) {
             this.fetch = fetch;
             cancellation = fetch.network ? new RequestCancellation(disconnects) : null;
             task = new FutureTask<>(() -> {
+                started = true;
                 Key key = fetch.image;
                 Bitmap cached = readCachedCover(key);
                 DownloadedCover downloaded = cached == null && cancellation != null
@@ -247,7 +251,7 @@ final class AlbumArtwork {
             if (account == this.account && this.download == download
                     && (key == null ? id.isEmpty() : key.size == size && key.id.equals(id))) return;
             Key next = id.isEmpty() ? null : new Key(account.identity, id, size);
-            cancel();
+            cancel(false);
             this.account = account;
             this.download = download;
             key = next;
@@ -262,7 +266,7 @@ final class AlbumArtwork {
         }
 
         @Override protected void onDetachedFromWindow() {
-            cancel();
+            cancel(false);
             attached.remove(this);
             super.onDetachedFromWindow();
         }
@@ -278,9 +282,9 @@ final class AlbumArtwork {
             }
         }
 
-        private void cancel() {
+        private void cancel(boolean force) {
             removeCallbacks(load);
-            unsubscribe(this);
+            unsubscribe(this, force);
         }
 
         private void placeholder() {
