@@ -3699,7 +3699,6 @@ public final class MainActivity extends Activity {
                 } else if (!album && !data.album.isEmpty()) {
                     description += (description.isEmpty() ? "" : "  ·  ") + data.album;
                 }
-                if (mixed) description = "Canción" + (description.isEmpty() ? "" : "  ·  " + description);
                 String duration = data.seconds > 0 ? formatTime(data.seconds) : "";
                 // With large text the duration moves under the title so the title keeps the width.
                 if (largeText && !duration.isEmpty()) {
@@ -3707,6 +3706,8 @@ public final class MainActivity extends Activity {
                     duration = "";
                 }
                 caption.setText(description);
+                // Mixed results show the type of the other rows; a song only needs it spoken.
+                caption.setContentDescription(mixed ? "Canción. " + description : null);
                 trailing.setText(duration);
                 trailing.setTextSize(12);
             } else {
@@ -3718,6 +3719,7 @@ public final class MainActivity extends Activity {
                     case GENRE -> songCount(data.count);
                     default -> data.artist;
                 };
+                caption.setContentDescription(null);
                 if (mixed) {
                     String type = artist ? "Artista" : data.kind == Navidrome.Kind.ALBUM ? "Álbum" : "";
                     if (!type.isEmpty()) description = type + (description.isEmpty() ? "" : "  ·  " + description);
