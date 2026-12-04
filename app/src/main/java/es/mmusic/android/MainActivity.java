@@ -233,6 +233,8 @@ public final class MainActivity extends Activity {
     private LinearLayout searchFilters, searchBody;
     private final Runnable delayedSearch = this::runSearch;
     private Page page;
+    // A refresh of the page on screen keeps it until the new one arrives, and keeps it if the refresh fails.
+    private Destination quietRefresh;
     private LinearLayout root, playerPanel;
     // Hidden while the keyboard is open so search results and filtered lists keep the space.
     private View navigationBar;
@@ -648,6 +650,7 @@ public final class MainActivity extends Activity {
     }
 
     private void navigate(Destination target, boolean allowCache) {
+        quietRefresh = null;
         rememberScroll();
         // A new page needs the room: an expanded player would leave it only a few rows.
         if (expanded && destination != null && !target.equals(destination)) {
@@ -775,6 +778,10 @@ public final class MainActivity extends Activity {
                     loadTask = null;
                     loadCancellation = null;
                     pendingLoad = null;
+                    if (!append && target.equals(quietRefresh)) {
+                        quietRefresh = null;
+                        if (list != null) list.setAlpha(1f);
+                    }
                     if (target.section == Section.FAVORITES) {
                         changes.execute(() -> {
                             try {
@@ -812,6 +819,11 @@ public final class MainActivity extends Activity {
                     loadTask = null;
                     loadCancellation = null;
                     pendingLoad = null;
+                    boolean quiet = !append && target.equals(quietRefresh);
+                    if (quiet) {
+                        quietRefresh = null;
+                        if (list != null) list.setAlpha(1f);
+                    }
                     if (append) {
                         pageLoadFailed = true;
                         updateMore();
@@ -821,6 +833,8 @@ public final class MainActivity extends Activity {
                         toast(message);
                     } else if (showingRefreshableTrackList()) {
                         updateTrackListRefresh();
+                        toast(message);
+                    } else if (quiet && page != null) {
                         toast(message);
                     } else {
                         prepareResults();
@@ -2033,8 +2047,14 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshCurrentPage() {
-        pages.remove(destination);
-        navigate(destination, false);
+        if (setup || page == null || list == null) {
+            pages.remove(destination);
+            navigate(destination, false);
+            return;
+        }
+        quietRefresh = destination;
+        list.setAlpha(0.5f);
+        load(LoadMode.FIRST_PAGE);
     }
 
     private void addNavigation() {
