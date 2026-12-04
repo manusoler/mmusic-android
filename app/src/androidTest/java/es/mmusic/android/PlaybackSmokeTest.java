@@ -2,10 +2,12 @@ package es.mmusic.android;
 
 import android.content.ComponentName;
 import android.content.Context;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.AbsListView;
 import android.widget.TextView;
 
@@ -22,11 +24,14 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.util.concurrent.TimeUnit;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -71,6 +76,27 @@ public final class PlaybackSmokeTest {
                                     || playing(player, SmokeNavidrome.SECOND_ID))
                                     && (player.getMediaItemAt(0).mediaId.equals(SmokeNavidrome.FAVORITE_ID)
                                     || player.getMediaItemAt(1).mediaId.equals(SmokeNavidrome.FAVORITE_ID)));
+                    AtomicReference<List<String>> expectedOrder = new AtomicReference<>();
+                    app.onActivity(activity -> {
+                        ArrayList<String> order = new ArrayList<>();
+                        for (int index : MusicTrack.shuffledIndices(player.getCurrentTimeline())) {
+                            order.add(player.getMediaItemAt(index).mediaId);
+                        }
+                        expectedOrder.set(order);
+                        click(find(activity.getWindow().getDecorView(), view -> view.isShown() && view.isClickable()
+                                && view.getContentDescription() != null
+                                && view.getContentDescription().toString().endsWith("Expandir reproductor")));
+                        click(described(activity, "Cola de reproducción"));
+                    });
+                    interactWithDialog("Guardar lista", AccessibilityNodeInfo.ACTION_CLICK, null);
+                    Bundle playlistName = new Bundle();
+                    playlistName.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Cola de prueba");
+                    interactWithDialog("Nombre de la lista", AccessibilityNodeInfo.ACTION_SET_TEXT, playlistName);
+                    interactWithDialog("Crear", AccessibilityNodeInfo.ACTION_CLICK, null);
+                    interactWithDialog("Abrir lista", AccessibilityNodeInfo.ACTION_CLICK, null);
+                    await(app, "the saved playlist and its tracks", activity ->
+                            text(activity, "Cola de prueba") != null && text(activity, "Otra favorita") != null);
+                    assertEquals(expectedOrder.get(), server.savedSongs());
                     app.onActivity(activity -> {
                         player.pause();
                         player.clearMediaItems();
@@ -107,6 +133,33 @@ public final class PlaybackSmokeTest {
     private static View text(MainActivity activity, String value) {
         return find(activity.getWindow().getDecorView(), view -> view.isShown()
                 && view instanceof TextView text && TextUtils.equals(text.getText(), value));
+    }
+
+    private static View described(MainActivity activity, String value) {
+        return find(activity.getWindow().getDecorView(), view -> view.isShown() && view.isClickable()
+                && TextUtils.equals(view.getContentDescription(), value));
+    }
+
+    private static void interactWithDialog(String label, int action, Bundle args) {
+        var automation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+        long deadline = SystemClock.elapsedRealtime() + 10_000;
+        do {
+            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+            if (root != null && performDialogAction(root, label, action, args)) return;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        fail("Timed out waiting for dialog action " + label);
+    }
+
+    private static boolean performDialogAction(AccessibilityNodeInfo node, String label, int action, Bundle args) {
+        boolean matches = action == AccessibilityNodeInfo.ACTION_SET_TEXT ? node.isEditable()
+                : label.equalsIgnoreCase(String.valueOf(node.getText()));
+        if (matches && node.isVisibleToUser() && node.performAction(action, args)) return true;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null && performDialogAction(child, label, action, args)) return true;
+        }
+        return false;
     }
 
     private static View find(View view, Predicate<View> match) {

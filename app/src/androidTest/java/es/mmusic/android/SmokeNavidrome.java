@@ -13,6 +13,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 final class SmokeNavidrome implements AutoCloseable {
@@ -28,6 +30,7 @@ final class SmokeNavidrome implements AutoCloseable {
 
     private final ServerSocket listener;
     private final Thread worker;
+    private volatile List<String> savedSongs = java.util.Collections.emptyList();
 
     SmokeNavidrome() throws IOException {
         listener = new ServerSocket(0, 0, InetAddress.getByName("127.0.0.1"));
@@ -49,21 +52,41 @@ final class SmokeNavidrome implements AutoCloseable {
         }
     }
 
-    static void respond(InputStream input, OutputStream output) throws IOException {
+    List<String> savedSongs() { return savedSongs; }
+
+    private void respond(InputStream input, OutputStream output) throws IOException {
         BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.US_ASCII));
         String header = reader.readLine();
         if (header == null) return;
         String[] request = header.split(" ", 3);
-        if (request.length != 3 || !request[0].equals("GET")) {
+        if (request.length != 3 || !(request[0].equals("GET") || request[0].equals("POST"))) {
             write(output, "400 Bad Request", "text/plain", "", new byte[0], 0);
             return;
         }
         String range = null;
+        int contentLength = 0;
         for (String line; (line = reader.readLine()) != null && !line.isEmpty(); ) {
             if (line.regionMatches(true, 0, "Range: ", 0, 7)) range = line.substring(7);
+            if (line.regionMatches(true, 0, "Content-Length: ", 0, 16)) {
+                contentLength = Integer.parseInt(line.substring(16));
+            }
         }
         String[] target = request[1].split("\\?", 2);
-        Map<String, String> params = parameters(target.length == 2 ? target[1] : "");
+        String encoded = target.length == 2 ? target[1] : "";
+        if (request[0].equals("POST")) {
+            if (contentLength < 1 || contentLength > 16_384) {
+                write(output, "400 Bad Request", "text/plain", "", new byte[0], 0);
+                return;
+            }
+            StringBuilder form = new StringBuilder(contentLength);
+            for (int i = 0; i < contentLength; i++) {
+                int next = reader.read();
+                if (next < 0) return;
+                form.append((char) next);
+            }
+            encoded = form.toString();
+        }
+        Map<String, String> params = parameters(encoded);
         String salt = params.get("s");
         boolean authenticated = USER.equals(params.get("u")) && salt != null
                 && Navidrome.digest("MD5", PASSWORD + salt).equals(params.get("t"));
@@ -71,6 +94,20 @@ final class SmokeNavidrome implements AutoCloseable {
             sendXml(output, "<error code='40'/>", false);
         } else if (target[0].equals("/rest/stream.view") && supportedTrack(params.get("id"))) {
             sendAudio(output, range);
+        } else if (target[0].equals("/rest/createPlaylist.view") && request[0].equals("POST")
+                && "Cola de prueba".equals(params.get("name"))) {
+            List<String> ids = new ArrayList<>();
+            StringBuilder playlist = new StringBuilder("<playlist id='new-list' name='Cola de prueba' songCount='2'>");
+            for (String pair : encoded.split("&")) {
+                if (!pair.startsWith("songId=")) continue;
+                String id = URLDecoder.decode(pair.substring(7), "UTF-8");
+                if (!supportedTrack(id)) continue;
+                ids.add(id);
+                String title = FAVORITE_ID.equals(id) ? FAVORITE : "Otra favorita";
+                playlist.append("<entry id='").append(id).append("' title='").append(title).append("'/>");
+            }
+            savedSongs = ids;
+            sendXml(output, playlist.append("</playlist>").toString(), true);
         } else {
             String xml = response(target[0], params.get("id"));
             sendXml(output, xml == null ? "<error code='70'/>" : xml, xml != null);

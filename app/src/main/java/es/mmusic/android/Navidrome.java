@@ -235,10 +235,11 @@ final class Navidrome {
         request("createPlaylist", "", "name", name, "songId", songId);
     }
 
-    void createPlaylist(String name, List<String> songIds) throws IOException {
+    Result createPlaylist(String name, List<String> songIds) throws IOException {
         StringBuilder form = parameters(true, "name", name);
         for (String id : songIds) form.append("&songId=").append(encode(id));
-        exchange(restPath("createPlaylist"), "", false, form.toString().getBytes(StandardCharsets.UTF_8));
+        return exchange(restPath("createPlaylist"), "playlist", false,
+                form.toString().getBytes(StandardCharsets.UTF_8), false);
     }
 
     Result playlist(String id) throws IOException {
@@ -371,10 +372,11 @@ final class Navidrome {
     }
 
     private Result request(String method, String section, boolean rankedOnly, String... pairs) throws IOException {
-        return exchange(endpoint(method, true, pairs), section, rankedOnly, null);
+        return exchange(endpoint(method, true, pairs), section, rankedOnly, null, true);
     }
 
-    private Result exchange(String address, String section, boolean rankedOnly, byte[] form) throws IOException {
+    private Result exchange(String address, String section, boolean rankedOnly, byte[] form,
+                            boolean requireSection) throws IOException {
         checkRequest();
         HttpURLConnection connection = connect(address);
         try {
@@ -398,7 +400,7 @@ final class Navidrome {
                 throw new ApiException("El servidor respondió con HTTP " + status + ".");
             }
             try (InputStream input = connection.getInputStream()) {
-                Result result = parse(input, section, rankedOnly);
+                Result result = parse(input, section, rankedOnly, requireSection);
                 checkRequest();
                 return result;
             }
@@ -414,10 +416,11 @@ final class Navidrome {
     }
 
     static Result parse(InputStream input, String section) throws IOException {
-        return parse(input, section, false);
+        return parse(input, section, false, true);
     }
 
-    private static Result parse(InputStream input, String section, boolean rankedOnly) throws IOException {
+    private static Result parse(InputStream input, String section, boolean rankedOnly,
+                                boolean requireSection) throws IOException {
         Response handler = new Response(section, rankedOnly);
         try {
             SAXParserFactory factory = SAXParserFactory.newInstance();
@@ -440,7 +443,7 @@ final class Navidrome {
             if (message.isEmpty()) message = "La respuesta del servidor no tiene el formato Subsonic.";
             throw new ApiException(message);
         }
-        if (!section.isEmpty() && !handler.found) {
+        if (requireSection && !section.isEmpty() && !handler.found) {
             throw new ApiException("Faltan datos en la respuesta del servidor.");
         }
         return handler.result;

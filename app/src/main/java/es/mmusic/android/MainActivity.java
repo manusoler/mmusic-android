@@ -2681,38 +2681,68 @@ public final class MainActivity extends Activity {
         if (timeline.isEmpty()) return;
         boolean shuffled = player.getShuffleModeEnabled();
         Navidrome account = api;
+        AlertDialog origin = queueDialog;
         queueTrackDialog = showPlaylistName("Guardar cola en Navidrome", songCount(timeline.getWindowCount()),
-                title -> saveQueuePlaylist(account, timeline, shuffled, title));
+                title -> saveQueuePlaylist(account, origin, timeline, shuffled, title));
         queueTrackDialog.setOnDismissListener(dialog -> {
             if (queueTrackDialog == dialog) queueTrackDialog = null;
         });
     }
 
-    private void saveQueuePlaylist(Navidrome account, Timeline timeline, boolean shuffled, String title) {
+    private void saveQueuePlaylist(Navidrome account, AlertDialog origin, Timeline timeline, boolean shuffled, String title) {
         if (savingQueuePlaylist || account != api) return;
         savingQueuePlaylist = true;
         setQueueSaveEnabled(false);
         changes.execute(() -> {
-            String problem = null;
+            Navidrome.Result playlist;
             try {
-                account.createPlaylist(title, queuedSongIds(timeline, shuffled, account.identity));
+                playlist = account.createPlaylist(title, queuedSongIds(timeline, shuffled, account.identity));
             } catch (IOException failure) {
-                problem = connectionError(failure);
+                main.post(() -> {
+                    if (finishSavingQueue(account)) toast(connectionError(failure));
+                });
+                return;
             }
-            String result = problem;
             main.post(() -> {
-                if (isDestroyed() || account != api) return;
-                savingQueuePlaylist = false;
-                setQueueSaveEnabled(true);
-                if (result != null) {
-                    toast(result);
-                    return;
-                }
+                if (!finishSavingQueue(account)) return;
                 pages.remove(new Destination(Section.PLAYLISTS, "", Section.PLAYLISTS.label));
-                toast("Lista creada: " + title);
                 if (started && !setup && destination.section == Section.PLAYLISTS) refreshCurrentPage();
+                if (started && queueDialog == origin && origin.isShowing()
+                        && playlist.parent != null && !playlist.parent.id.isEmpty()) {
+                    offerSavedPlaylist(origin, title, playlist, timeline.getWindowCount());
+                } else {
+                    toast("Lista creada: " + title);
+                }
             });
         });
+    }
+
+    private boolean finishSavingQueue(Navidrome account) {
+        if (isDestroyed() || account != api) return false;
+        savingQueuePlaylist = false;
+        setQueueSaveEnabled(true);
+        return true;
+    }
+
+    private void offerSavedPlaylist(AlertDialog origin, String title, Navidrome.Result playlist, int submittedCount) {
+        queueTrackDialog = new AlertDialog.Builder(this).setTitle("Lista guardada")
+                .setMessage(title)
+                .setPositiveButton("Abrir lista", (dialog, which) -> {
+                    origin.dismiss();
+                    if (playlist.items.size() == submittedCount) {
+                        Destination target = new Destination(Section.PLAYLIST, playlist.parent.id, playlist.parent.name);
+                        pages.put(target, new Page(playlist.parent, playlist.items, false, SystemClock.elapsedRealtime()));
+                        history.push(destination);
+                        navigate(target, true);
+                    } else {
+                        open(playlist.parent);
+                    }
+                })
+                .setNegativeButton("Seguir escuchando", null)
+                .setOnDismissListener(dialog -> {
+                    if (queueTrackDialog == dialog) queueTrackDialog = null;
+                })
+                .show();
     }
 
     private void setQueueSaveEnabled(boolean enabled) {

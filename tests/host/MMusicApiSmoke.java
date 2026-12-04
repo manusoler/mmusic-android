@@ -137,7 +137,11 @@ public final class MMusicApiSmoke {
         require(editable.size() == 1 && editable.get(0).id.equals("own"), "foreign and readonly playlists excluded");
         api.addToPlaylist("own+list", "s+3");
         api.createPlaylist("Selección & verano", "s+3");
-        api.createPlaylist("Cola & sábado", List.of("s+3", "a/b+ c", "s+3", "última"));
+        Navidrome.Result copied = api.createPlaylist("Cola & sábado", List.of("s+3", "a/b+ c", "s+3", "última"));
+        require(copied.parent.id.equals("created") && copied.items.size() == 4
+                && copied.items.get(0).id.equals(copied.items.get(2).id), "creation response supplies the saved playlist");
+        require(api.createPlaylist("Solo confirmación", List.of("s+3")).parent == null,
+                "servers that return no playlist still confirm creation");
         Navidrome.Result detail = api.playlist("p+1");
         require(detail.parent.id.equals(playlist.id) && detail.items.size() == 3
                 && detail.items.get(0).id.equals("b") && detail.items.get(1).id.equals("a")
@@ -237,6 +241,7 @@ public final class MMusicApiSmoke {
                     + "<playlist id='own' name='Edición' owner='mix + user'/></playlists>";
             case "createPlaylist" -> {
                 require(!params.containsKey("playlistId"), "create a new playlist");
+                if (form != null && "Solo confirmación".equals(params.get("name"))) yield "";
                 if (form == null) {
                     require(params.get("name").equals("Selección & verano") && params.get("songId").equals("s+3"),
                             "create a playlist with the selected song");
@@ -252,7 +257,8 @@ public final class MMusicApiSmoke {
                     require(postedIds.equals(List.of("s+3", "a/b+ c", "s+3", "última")),
                             "bulk creation preserves order and repeated track IDs");
                 }
-                yield "<playlist id='created'/>";
+                yield form == null ? "<playlist id='created'/>" : "<playlist id='created' name='Cola &amp; sábado'>"
+                        + "<entry id='s+3'/><entry id='a/b+ c'/><entry id='s+3'/><entry id='última'/></playlist>";
             }
             case "updatePlaylist" -> {
                 require(params.get("playlistId").equals("own+list") && params.get("songIdToAdd").equals("s+3")
