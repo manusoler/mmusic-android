@@ -660,6 +660,8 @@ public final class MainActivity extends Activity {
         history.push(destination);
         Destination target = new Destination(section, id, label);
         if (section == Section.PLAYLIST) pages.remove(target);
+        // Opening a page afresh starts at its top; only Back returns to where it was left.
+        positions.remove(scrollKey(target));
         navigate(target, section != Section.SIMILAR);
     }
 
