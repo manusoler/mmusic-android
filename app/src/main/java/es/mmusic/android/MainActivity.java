@@ -3577,7 +3577,8 @@ public final class MainActivity extends Activity {
             if (song) {
                 boolean album = destination.section == Section.ALBUM;
                 tag.setText(number);
-                String description = data.artist;
+                // Inside an album the header already names its artist; only other artists (compilations) need a line.
+                String description = album && page.parent != null && data.artist.equals(page.parent.artist) ? "" : data.artist;
                 if (destination.section == Section.RANK) {
                     description = data.plays + (data.plays == 1 ? " reproducción" : " reproducciones")
                             + (description.isEmpty() ? "" : "  ·  " + description);
