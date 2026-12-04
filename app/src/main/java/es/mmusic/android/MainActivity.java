@@ -963,6 +963,7 @@ public final class MainActivity extends Activity {
             LinearLayout albums = line();
             TextView heading = label("Álbumes", 18, TEXT);
             heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
             albums.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
             albums.addView(albumLayoutButton(), new LinearLayout.LayoutParams(-2, dp(48)));
             LinearLayout.LayoutParams separated = new LinearLayout.LayoutParams(-1, -2);
@@ -1850,6 +1851,8 @@ public final class MainActivity extends Activity {
         heading.setPadding(0, dp(8), 0, dp(10));
         // With very large fonts a long title shares its row with a button; shrink it rather than split a word.
         keepWordsWhole(heading);
+        // Screen readers can jump between headings to find their way around a page.
+        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
         if (destination.section == Section.ALBUMS || destination.section == Section.DISCOVERY
                 || destination.section == Section.SIMILAR) {
             LinearLayout libraryHeading = line();
@@ -2155,6 +2158,7 @@ public final class MainActivity extends Activity {
         LinearLayout heading = line();
         TextView title = label("Búsquedas recientes", 18, TEXT);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         TextView clear = button("Borrar", false, () -> {
             recentSearches.clear(api.identity);
