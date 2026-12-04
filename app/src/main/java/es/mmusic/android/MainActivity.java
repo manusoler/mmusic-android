@@ -1249,27 +1249,41 @@ public final class MainActivity extends Activity {
             if (results.getPaddingTop() == padding) return;
             view.post(() -> {
                 if (list != results || results.getPaddingTop() == padding) return;
-                int row;
-                int offset;
+                int row = results.getFirstVisiblePosition();
+                int offset = results.getChildCount() == 0 ? 0 : results.getChildAt(0).getTop() - results.getPaddingTop();
                 if (!restored[0]) {
+                    // The first layout ignored the old padding (and a grid ignores the saved row), so use the saved position.
                     restored[0] = true;
-                    boolean usable = saved != null && trackFilterQuery.isEmpty() && saved.row() < results.getCount();
-                    row = usable ? saved.row() : 0;
-                    offset = usable ? saved.top() : 0;
-                } else {
-                    row = results.getFirstVisiblePosition();
-                    offset = results.getChildCount() == 0 ? 0 : results.getChildAt(0).getTop() - results.getPaddingTop();
+                    if (saved != null && trackFilterQuery.isEmpty() && saved.row() < results.getCount()) {
+                        row = saved.row();
+                        offset = saved.top();
+                    } else if (row == 0) {
+                        offset = 0;
+                    }
                 }
+                int wanted = row;
+                int target = offset;
                 results.setPadding(0, padding, 0, dp(4));
                 if (empty != null) empty.setPadding(0, view.getHeight(), 0, 0);
-                // setSelectionFromTop measures from the padding of the last layout, so wait for the new one.
+                // Selections are unreliable in a grid in touch mode, so scroll the content into place instead.
                 results.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-                    @Override public void onLayoutChange(View list, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                    @Override public void onLayoutChange(View changed, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
                         results.removeOnLayoutChangeListener(this);
-                        // Leave the layout pass first: a selection set inside it is overridden.
                         results.post(() -> {
-                            if (results.getCount() > 0) results.setSelectionFromTop(row, offset);
-                            results.post(place);
+                            if (list != results) return;
+                            // scrollListBy fills the rows it uncovers at once, so walk to the saved row directly.
+                            for (int step = 0; step < 500 && results.getChildCount() != 0; step++) {
+                                int index = wanted - results.getFirstVisiblePosition();
+                                if (index >= 0 && index < results.getChildCount()) {
+                                    int shift = results.getChildAt(index).getTop() - (results.getPaddingTop() + target);
+                                    if (shift != 0) results.scrollListBy(shift);
+                                    break;
+                                }
+                                int before = results.getFirstVisiblePosition();
+                                results.scrollListBy(index < 0 ? -results.getHeight() / 2 : results.getHeight() / 2);
+                                if (results.getFirstVisiblePosition() == before && index >= 0) break;
+                            }
+                            place.run();
                         });
                     }
                 });
