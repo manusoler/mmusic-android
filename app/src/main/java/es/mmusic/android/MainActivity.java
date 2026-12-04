@@ -529,6 +529,9 @@ public final class MainActivity extends Activity {
             updatePlayer();
         } else if (!history.isEmpty()) {
             navigate(history.pop(), true);
+        } else if (destination != null && destination.section != Section.ALBUMS) {
+            // Albums is the start tab: Back from another tab returns there before leaving the app.
+            select(Section.ALBUMS);
         } else {
             super.onBackPressed();
         }
