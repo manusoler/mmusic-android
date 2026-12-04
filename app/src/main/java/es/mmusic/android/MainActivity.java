@@ -9,7 +9,10 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -3538,7 +3541,18 @@ public final class MainActivity extends Activity {
             boolean playing = song && !data.id.isEmpty() && data.id.equals(playingSongId);
             title.setTextColor(playing ? ACCENT : TEXT);
             tag.setTextColor(playing ? BACKGROUND : ACCENT);
-            tag.setBackground(round(playing ? ACCENT : SURFACE, 10));
+            // Artists and playlists show the same vector icons as their tabs rather than a text glyph.
+            int icon = data.kind == Navidrome.Kind.ARTIST && !indexedArtist ? R.drawable.ic_artists
+                    : playlist ? R.drawable.ic_playlists : 0;
+            if (icon != 0) {
+                Drawable symbol = getDrawable(icon).mutate();
+                symbol.setTint(ACCENT);
+                tag.setBackground(new LayerDrawable(new Drawable[] {round(SURFACE, 10), new InsetDrawable(symbol, dp(13))}));
+            } else {
+                tag.setBackground(round(playing ? ACCENT : SURFACE, 10));
+            }
+            // Search over every type mixes artists, albums and songs, so each row names its type.
+            boolean mixed = destination.section == Section.SEARCH && destination.filter() == SearchFilter.ALL;
             if (Build.VERSION.SDK_INT >= 30) setStateDescription(playing ? "Sonando ahora" : null);
             if (song) {
                 boolean album = destination.section == Section.ALBUM;
@@ -3550,18 +3564,22 @@ public final class MainActivity extends Activity {
                 } else if (!album && !data.album.isEmpty()) {
                     description += (description.isEmpty() ? "" : "  ·  ") + data.album;
                 }
+                if (mixed) description = "Canción" + (description.isEmpty() ? "" : "  ·  " + description);
                 caption.setText(description);
                 trailing.setText(data.seconds > 0 ? formatTime(data.seconds) : "");
             } else {
                 boolean artist = data.kind == Navidrome.Kind.ARTIST;
-                tag.setText(artist ? (indexedArtist ? group : "♬") : playlist ? "≡"
-                        : data.kind == Navidrome.Kind.GENRE ? "♪" : "◉");
+                tag.setText(icon != 0 ? "" : artist ? group : data.kind == Navidrome.Kind.GENRE ? "♪" : "◉");
                 String description = switch (data.kind) {
                     case ARTIST -> data.count == 1 ? "1 álbum" : data.count + " álbumes";
                     case PLAYLIST -> songCount(data.count) + (data.owner.isEmpty() ? "" : "  ·  " + data.owner);
                     case GENRE -> songCount(data.count);
                     default -> data.artist;
                 };
+                if (mixed) {
+                    String type = artist ? "Artista" : data.kind == Navidrome.Kind.ALBUM ? "Álbum" : "";
+                    if (!type.isEmpty()) description = type + (description.isEmpty() ? "" : "  ·  " + description);
+                }
                 caption.setText(description);
                 trailing.setText("›  ");
             }
