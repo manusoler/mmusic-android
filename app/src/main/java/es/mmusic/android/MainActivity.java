@@ -2467,7 +2467,22 @@ public final class MainActivity extends Activity {
         field.setId(View.generateViewId());
         field.setSaveEnabled(false);
         title.setLabelFor(field.getId());
-        form.addView(field, new LinearLayout.LayoutParams(-1, dp(54)));
+        if ((inputType & InputType.TYPE_MASK_VARIATION) != InputType.TYPE_TEXT_VARIATION_PASSWORD) {
+            form.addView(field, new LinearLayout.LayoutParams(-1, dp(54)));
+            return field;
+        }
+        // A password typed on a phone keyboard is easy to get wrong; let the person check it.
+        ImageButton reveal = iconButton(R.drawable.ic_eye, "Mostrar contraseña", () -> {});
+        reveal.setOnClickListener(v -> {
+            boolean hidden = field.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod;
+            int start = field.getSelectionStart(), end = field.getSelectionEnd();
+            field.setTransformationMethod(hidden ? null
+                    : android.text.method.PasswordTransformationMethod.getInstance());
+            field.setSelection(start, end);
+            updateIcon(reveal, hidden ? R.drawable.ic_eye_off : R.drawable.ic_eye,
+                    hidden ? "Ocultar contraseña" : "Mostrar contraseña");
+        });
+        form.addView(clearableField(field, reveal, 54), new LinearLayout.LayoutParams(-1, dp(54)));
         return field;
     }
 
