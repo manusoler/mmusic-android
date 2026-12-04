@@ -17,6 +17,7 @@ import java.util.Map;
 
 public final class MMusicApiSmoke {
     private static final List<Integer> OFFSETS = new ArrayList<>();
+    private static volatile boolean ignoreOffset;
     private static final List<String> METHODS = new ArrayList<>();
     private static final String SECRET = "señal & cifra";
     private static final String HEADER = "<subsonic-response xmlns='http://subsonic.org/restapi' status='ok'>";
@@ -154,6 +155,11 @@ public final class MMusicApiSmoke {
         require(OFFSETS.equals(List.of(0, 100, 200, 300, 360)), "ranking respects server page cap");
         require(ranked.size() == 50 && ranked.get(0).id.equals("359")
                 && ranked.get(49).id.equals("310"), "rank matches full paginated catalog");
+        OFFSETS.clear();
+        ignoreOffset = true;
+        api.mostPlayed();
+        ignoreOffset = false;
+        require(OFFSETS.equals(List.of(0, 100)), "ranking stops when the server ignores the offset");
         for (boolean enabled : new boolean[]{true, false}) {
             api.star(Navidrome.Kind.SONG, "song", enabled);
             api.star(Navidrome.Kind.ALBUM, "album+é", enabled);
@@ -296,8 +302,9 @@ public final class MMusicApiSmoke {
             }
             return results.append("</searchResult3>").toString();
         }
-        int offset = Integer.parseInt(params.get("songOffset"));
-        OFFSETS.add(offset);
+        int requested = Integer.parseInt(params.get("songOffset"));
+        OFFSETS.add(requested);
+        int offset = ignoreOffset ? 0 : requested;
         require(params.get("artistCount").equals("0") && params.get("albumCount").equals("0"), "ranking requests tracks only");
         StringBuilder xml = new StringBuilder("<searchResult3>");
         for (int i = offset; i < Math.min(offset + 100, 360); i++) {

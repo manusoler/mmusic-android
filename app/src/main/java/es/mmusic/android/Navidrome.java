@@ -29,6 +29,8 @@ import org.xml.sax.ext.DefaultHandler2;
 final class Navidrome {
     static final int ALBUM_PAGE = 60;
     static final int DISCOVERY_SIZE = 40;
+    // Enough pages for very large libraries even when the server caps each page at 100 songs.
+    private static final int RANK_MAX_PAGES = 1_000;
     private static final int RANK_PAGE = 250;
     private static final int RANK_LIMIT = 50;
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -160,6 +162,7 @@ final class Navidrome {
         Item parent;
         SongLyrics lyrics = SongLyrics.EMPTY;
         int rankingRows;
+        String firstRankingRow;
         final ArrayList<Item> items = new ArrayList<>();
         final ArrayList<ArtistGroup> artistGroups = new ArrayList<>();
     }
@@ -303,11 +306,16 @@ final class Navidrome {
 
     List<Item> mostPlayed() throws IOException {
         PriorityQueue<Item> best = new PriorityQueue<>(RANK_LIMIT, BY_PLAYS.reversed());
-        for (int offset = 0; ; ) {
+        String previousFirst = null;
+        for (int offset = 0, pages = 0; pages < RANK_MAX_PAGES; pages++) {
             Result page = request("search3", "searchResult3", true, "query", "",
                     "artistCount", "0", "albumCount", "0", "songCount", "" + RANK_PAGE,
                     "songOffset", "" + offset);
             if (page.rankingRows == 0) break;
+            // A server that ignores songOffset keeps answering with the same page.
+            if (page.firstRankingRow != null && !page.firstRankingRow.isEmpty()
+                    && page.firstRankingRow.equals(previousFirst)) break;
+            previousFirst = page.firstRankingRow;
             for (Item item : page.items) {
                 if (best.size() < RANK_LIMIT) {
                     best.add(item);
@@ -523,7 +531,7 @@ final class Navidrome {
             boolean include = !rankedOnly;
             if (rankedOnly && kind == Kind.SONG && depth == 2 && section.equals(path.peek())) {
                 // The next offset includes unplayed tracks even though they never enter the ranking.
-                result.rankingRows++;
+                if (result.rankingRows++ == 0) result.firstRankingRow = value(a, "id");
                 include = number(a, "playCount") > 0;
             }
             if (include && kind != null && !value(a, "id").isEmpty()
