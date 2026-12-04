@@ -23,7 +23,7 @@ public final class MMusicTrackFilterSmoke {
     }
 
     private static Navidrome.Item song(String id, String title, String artist, String album) {
-        return new Navidrome.Item(new QueueStore.Track(id, title, artist, album, ""));
+        return new Navidrome.Item(new QueueStore.Track(id, title, artist, album, "", "", ""));
     }
 
     private static void require(boolean valid, String label) {

@@ -13,13 +13,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class QueueStore {
-    private static final int QUEUE_FORMAT = 3;
+    private static final int QUEUE_FORMAT = 4;
     private static final int CURSOR_FORMAT = 2;
     static final int MAX_TRACKS = 100_000;
     private final Path queueFile;
     private final Path cursorFile;
 
-    record Track(String id, String title, String artist, String album, String cover) {}
+    record Track(String id, String title, String artist, String album, String cover, String albumId, String artistId) {}
 
     record Cursor(String revision, int index, long position, boolean shuffled, boolean ended,
                   long listened, long startedAt, boolean reported, int repeatMode) {}
@@ -55,7 +55,8 @@ final class QueueStore {
                 String id = input.readUTF();
                 if (id.isEmpty()) throw new IOException("Invalid track");
                 tracks.add(new Track(id, input.readUTF(), input.readUTF(), input.readUTF(),
-                        format >= 2 ? input.readUTF() : ""));
+                        format >= 2 ? input.readUTF() : "", format >= 4 ? input.readUTF() : "",
+                        format >= 4 ? input.readUTF() : ""));
             }
             int[] shuffleOrder = new int[size];
             boolean[] seen = new boolean[size];
@@ -105,6 +106,8 @@ final class QueueStore {
                 output.writeUTF(track.artist);
                 output.writeUTF(track.album);
                 output.writeUTF(track.cover);
+                output.writeUTF(track.albumId);
+                output.writeUTF(track.artistId);
             }
             for (int index : queue.shuffleOrder) output.writeInt(index);
         });

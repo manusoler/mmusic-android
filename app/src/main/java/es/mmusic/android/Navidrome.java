@@ -117,7 +117,9 @@ final class Navidrome {
             artist = stored.artist();
             album = stored.album();
             cover = stored.cover();
-            owner = artistId = albumId = "";
+            artistId = stored.artistId();
+            albumId = stored.albumId();
+            owner = "";
             count = year = seconds = disc = track = 0;
             plays = 0;
             readOnly = false;

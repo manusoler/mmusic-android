@@ -14,7 +14,7 @@ import java.util.Collections;
 import java.util.List;
 
 final class ListeningHistory {
-    private static final int FORMAT = 1;
+    private static final int FORMAT = 2;
     private static final int LIMIT = 50;
     private static final int FIELD_LIMIT = 512;
     private final Path directory;
@@ -25,14 +25,16 @@ final class ListeningHistory {
 
     List<QueueStore.Track> load(String account) throws IOException {
         try (DataInputStream input = new DataInputStream(new BufferedInputStream(Files.newInputStream(file(account))))) {
-            if (input.readInt() != FORMAT) throw new IOException("Unknown history format");
+            int format = input.readInt();
+            if (format < 1 || format > FORMAT) throw new IOException("Unknown history format");
             int count = input.readInt();
             if (count < 0 || count > LIMIT) throw new IOException("Invalid history count");
             ArrayList<QueueStore.Track> tracks = new ArrayList<>(count);
             for (int i = 0; i < count; i++) {
                 String id = readField(input);
                 if (id.isEmpty()) throw new IOException("Invalid track ID");
-                tracks.add(new QueueStore.Track(id, readField(input), readField(input), readField(input), readField(input)));
+                tracks.add(new QueueStore.Track(id, readField(input), readField(input), readField(input), readField(input),
+                        format >= 2 ? readField(input) : "", format >= 2 ? readField(input) : ""));
             }
             return tracks;
         } catch (NoSuchFileException absent) {
@@ -76,6 +78,8 @@ final class ListeningHistory {
                     writeField(output, track.artist());
                     writeField(output, track.album());
                     writeField(output, track.cover());
+                    writeField(output, track.albumId());
+                    writeField(output, track.artistId());
                 }
             }
             Files.move(pending, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

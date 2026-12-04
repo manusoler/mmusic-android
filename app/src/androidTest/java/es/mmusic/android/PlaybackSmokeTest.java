@@ -5,13 +5,16 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.BitmapDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.inspector.WindowInspector;
 import android.widget.AbsListView;
+import android.widget.ListView;
 import android.widget.TextView;
 
 import androidx.media3.common.MediaItem;
@@ -92,10 +95,15 @@ public final class PlaybackSmokeTest {
                                     && (player.getMediaItemAt(0).mediaId.equals(SmokeNavidrome.FAVORITE_ID)
                                     || player.getMediaItemAt(1).mediaId.equals(SmokeNavidrome.FAVORITE_ID)));
                     AtomicReference<List<String>> expectedOrder = new AtomicReference<>();
+                    AtomicReference<String> currentSongTitle = new AtomicReference<>();
                     app.onActivity(activity -> {
+                        currentSongTitle.set(player.getMediaMetadata().title.toString());
                         ArrayList<String> order = new ArrayList<>();
                         for (int index : MusicTrack.shuffledIndices(player.getCurrentTimeline())) {
-                            order.add(player.getMediaItemAt(index).mediaId);
+                            var track = MusicTrack.describe(player.getMediaItemAt(index));
+                            assertEquals("album-one", track.albumId());
+                            assertEquals("artist-one", track.artistId());
+                            order.add(track.id());
                         }
                         expectedOrder.set(order);
                         click(find(activity.getWindow().getDecorView(), view -> view.isShown() && view.isClickable()
@@ -115,6 +123,16 @@ public final class PlaybackSmokeTest {
                     interactWithDialog("Desactivar", AccessibilityNodeInfo.ACTION_CLICK, null);
                     await(app, "disabled timer", activity -> text(activity, "Temporizador") != null);
                     app.onActivity(activity -> click(described(activity, "Cola de reproducción")));
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        selectDialogRow(app, currentSongTitle.get(), true);
+                        selectDialogRow(app, "Ver álbum", false);
+                        await(app, "album opened directly from the queue", activity -> text(activity, SmokeNavidrome.FIRST) != null);
+                        app.onActivity(activity -> click(described(activity, "Cola de reproducción")));
+                        selectDialogRow(app, currentSongTitle.get(), true);
+                        selectDialogRow(app, "Ver artista", false);
+                        await(app, "artist opened directly from the queue", activity -> text(activity, "2021") != null);
+                        app.onActivity(activity -> click(described(activity, "Cola de reproducción")));
+                    }
                     interactWithDialog("Guardar lista", AccessibilityNodeInfo.ACTION_CLICK, null);
                     Bundle playlistName = new Bundle();
                     playlistName.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Cola de prueba");
@@ -205,6 +223,27 @@ public final class PlaybackSmokeTest {
             if (child != null && performDialogAction(child, label, action, args)) return true;
         }
         return false;
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    private static void selectDialogRow(ActivityScenario<MainActivity> app, String label, boolean longPress) {
+        await(app, "dialog row " + label, activity -> {
+            for (View root : WindowInspector.getGlobalWindowViews()) {
+                if (!root.hasWindowFocus() || root == activity.getWindow().getDecorView()) continue;
+                ListView list = (ListView) find(root, view -> view instanceof ListView && view.isShown());
+                if (list == null || longPress && list.getOnItemLongClickListener() == null) continue;
+                View text = find(list, view -> view.isShown() && view instanceof TextView value
+                        && TextUtils.equals(value.getText(), label));
+                if (text == null) continue;
+                int position = list.getPositionForView(text);
+                if (position == ListView.INVALID_POSITION) return false;
+                View row = list.getChildAt(position - list.getFirstVisiblePosition());
+                long id = list.getItemIdAtPosition(position);
+                return longPress ? list.getOnItemLongClickListener().onItemLongClick(list, row, position, id)
+                        : list.performItemClick(row, position, id);
+            }
+            return false;
+        });
     }
 
     private static View find(View view, Predicate<View> match) {

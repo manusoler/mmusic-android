@@ -134,7 +134,8 @@ final class SmokeNavidrome implements AutoCloseable {
     }
 
     private static String song(String id, String title, int track, boolean starred) {
-        return "<song id='" + id + "' title='" + title + "' artist='Artista de prueba' duration='20' track='"
+        return "<song id='" + id + "' title='" + title + "' artist='Artista de prueba' artistId='artist-one' album='"
+                + ALBUM + "' albumId='album-one' duration='20' track='"
                 + track + "'" + (starred ? " starred='2026-01-01T00:00:00Z'" : "") + "/>";
     }
 

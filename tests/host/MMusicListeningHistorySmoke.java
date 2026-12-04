@@ -1,5 +1,6 @@
 package es.mmusic.android;
 
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,6 +27,20 @@ public final class MMusicListeningHistorySmoke {
             require(history.load(other).equals(List.of(track(0))) && history.load(account).get(0).equals(track(7)),
                     "multiple accounts stay isolated");
             Path file = directory.resolve("listening-" + account + ".bin");
+            try (DataOutputStream old = new DataOutputStream(Files.newOutputStream(file))) {
+                old.writeInt(1);
+                old.writeInt(1);
+                for (String field : List.of("anterior", "Canción anterior", "Artista", "Álbum", "portada")) {
+                    old.writeUTF(field);
+                }
+            }
+            QueueStore.Track legacy = history.load(account).get(0);
+            require(legacy.id().equals("anterior") && legacy.albumId().isEmpty() && legacy.artistId().isEmpty(),
+                    "legacy history still loads");
+            history.record(account, track(9));
+            require(history.load(account).equals(List.of(track(9), legacy)), "keeps legacy tracks after recording");
+            Navidrome.Item item = new Navidrome.Item(history.load(account).get(0));
+            require(item.albumId.equals("álbum") && item.artistId.equals("artista"), "restores links in the catalog");
             Files.writeString(file, "broken");
             try {
                 history.load(account);
@@ -43,7 +58,7 @@ public final class MMusicListeningHistorySmoke {
     }
 
     private static QueueStore.Track track(int index) {
-        return new QueueStore.Track("pista-" + index, "Canción " + index, "Björk", "Álbum", "portada");
+        return new QueueStore.Track("pista-" + index, "Canción " + index, "Björk", "Álbum", "portada", "álbum", "artista");
     }
 
     private static void require(boolean valid, String label) {

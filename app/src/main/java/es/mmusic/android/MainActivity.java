@@ -1350,17 +1350,31 @@ public final class MainActivity extends Activity {
         actions.add(new TrackAction("Reproducir a continuación", () -> addToQueue(item, true)));
         actions.add(new TrackAction("Añadir al final", () -> addToQueue(item, false)));
         actions.add(new TrackAction("Añadir a una lista", () -> openPlaylistPicker(item)));
-        if (canOpenSongAlbum(item)) actions.add(new TrackAction("Ver álbum", () -> openSongAlbum(item)));
-        if (canOpenSongArtist(item)) actions.add(new TrackAction("Ver artista", () -> openSongArtist(item)));
+        addSongNavigation(actions, item, () -> {});
         if (canOpenSimilarSongs(item)) {
             actions.add(new TrackAction(Section.SIMILAR.label, () -> openSimilarSongs(item.artistId, item.artist)));
         }
-        String[] labels = new String[actions.size()];
-        for (int i = 0; i < labels.length; i++) labels[i] = actions.get(i).label;
         new AlertDialog.Builder(this).setTitle(item.name)
-                .setItems(labels, (dialog, option) -> actions.get(option).invoke.run())
+                .setItems(trackActionLabels(actions), (dialog, option) -> actions.get(option).invoke.run())
                 .setNegativeButton("Cancelar", null)
                 .show();
+    }
+
+    private static String[] trackActionLabels(List<TrackAction> actions) {
+        String[] labels = new String[actions.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = actions.get(i).label;
+        return labels;
+    }
+
+    private void addSongNavigation(List<TrackAction> actions, Navidrome.Item item, Runnable beforeOpen) {
+        if (canOpenSongAlbum(item)) actions.add(new TrackAction("Ver álbum", () -> {
+            beforeOpen.run();
+            openSongAlbum(item);
+        }));
+        if (canOpenSongArtist(item)) actions.add(new TrackAction("Ver artista", () -> {
+            beforeOpen.run();
+            openSongArtist(item);
+        }));
     }
 
     private boolean canOpenSongAlbum(Navidrome.Item song) {
@@ -1556,7 +1570,8 @@ public final class MainActivity extends Activity {
         ArrayList<MediaItem> items = new ArrayList<>(tracks.size());
         for (Navidrome.Item track : tracks) {
             if (Thread.currentThread().isInterrupted()) return null;
-            items.add(MusicTrack.item(account.identity, track.id, track.name, track.artist, track.album, track.cover));
+            items.add(MusicTrack.item(account.identity, track.id, track.name, track.artist, track.album,
+                    track.cover, track.albumId, track.artistId));
         }
         return items;
     }
@@ -2809,18 +2824,23 @@ public final class MainActivity extends Activity {
         MediaItem item = adapter.getItem(row);
         int revision = adapter.orderRevision;
         Uri uri = item.requestMetadata.mediaUri;
-        boolean movable = uri != null && index != player.getCurrentMediaItemIndex();
-        String[] options = movable ? new String[] {"Mover después de la pista actual", "Quitar de la cola"}
-                : new String[] {"Quitar de la cola"};
+        ArrayList<TrackAction> actions = new ArrayList<>();
+        if (uri != null && index != player.getCurrentMediaItemIndex()) {
+            actions.add(new TrackAction("Mover después de la pista actual", () -> moveQueuedTrackNext(player, index, uri)));
+        }
+        actions.add(new TrackAction("Quitar de la cola", () -> player.removeMediaItem(index)));
+        if (uri != null && api.identity.equals(uri.getAuthority())) {
+            AlertDialog origin = queueDialog;
+            addSongNavigation(actions, new Navidrome.Item(MusicTrack.describe(item)), origin::dismiss);
+        }
         queueTrackDialog = new AlertDialog.Builder(this).setTitle(item.mediaMetadata.title)
-                .setItems(options, (dialog, option) -> {
+                .setItems(trackActionLabels(actions), (dialog, option) -> {
                     if (controller != player || queueRows != adapter || revision != adapter.orderRevision
                             || index >= player.getMediaItemCount() || !item.equals(player.getMediaItemAt(index))) {
                         toast("La cola ha cambiado. Vuelve a seleccionar la canción.");
                         return;
                     }
-                    if (movable && option == 0) moveQueuedTrackNext(player, index, uri);
-                    else player.removeMediaItem(index);
+                    actions.get(option).invoke.run();
                 })
                 .setNegativeButton("Cancelar", null)
                 .setOnDismissListener(dialog -> {
