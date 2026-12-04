@@ -1842,6 +1842,8 @@ public final class MainActivity extends Activity {
         heading.setMaxLines(2);
         heading.setEllipsize(TextUtils.TruncateAt.END);
         heading.setPadding(0, dp(8), 0, dp(10));
+        // With very large fonts a long title shares its row with a button; shrink it rather than split a word.
+        keepWordsWhole(heading);
         if (destination.section == Section.ALBUMS || destination.section == Section.DISCOVERY
                 || destination.section == Section.SIMILAR) {
             LinearLayout libraryHeading = line();
