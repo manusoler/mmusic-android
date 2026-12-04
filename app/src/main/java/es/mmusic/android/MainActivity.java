@@ -3688,6 +3688,8 @@ public final class MainActivity extends Activity {
             if (song) {
                 boolean album = destination.section == Section.ALBUM;
                 tag.setText(number);
+                tag.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+                trailing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
                 // Inside an album the header already names its artist; only other artists (compilations) need a line.
                 String description = album && page.parent != null && data.artist.equals(page.parent.artist) ? "" : data.artist;
                 if (destination.section == Section.RANK) {
@@ -3724,6 +3726,10 @@ public final class MainActivity extends Activity {
                 boolean adds = destination.section == Section.PLAYLIST_PICKER;
                 trailing.setText(adds ? "+  " : "›  ");
                 trailing.setTextSize(adds ? 22 : 12);
+                // The arrow and the index letter are decoration: the screen reader skips them.
+                trailing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                tag.setImportantForAccessibility(artist ? View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             }
             boolean showFavorite = song && destination.section != Section.HISTORY
                     || destination.section == Section.FAVORITES;
