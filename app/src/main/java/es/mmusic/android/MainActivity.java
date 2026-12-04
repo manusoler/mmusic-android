@@ -1813,15 +1813,19 @@ public final class MainActivity extends Activity {
     private void addHistoryControls() {
         LinearLayout filters = line();
         boolean recent = destination.section == Section.HISTORY;
-        filters.addView(button("Más oídas", !recent, () -> {
+        TextView ranking = button("Más oídas", !recent, () -> {
             if (recent) select(Section.RANK);
-        }), new LinearLayout.LayoutParams(0, dp(44), 1));
+        });
+        ranking.setSelected(!recent);
+        filters.addView(ranking, new LinearLayout.LayoutParams(0, dp(44), 1));
         LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, dp(44), 1);
         placement.leftMargin = dp(6);
-        filters.addView(button("Recientes en este móvil", recent, () -> {
+        TextView history = button("Recientes en este móvil", recent, () -> {
             if (!recent) select(Section.HISTORY);
             else refreshCurrentPage();
-        }), placement);
+        });
+        history.setSelected(recent);
+        filters.addView(history, placement);
         rootBody.addView(filters);
     }
 
