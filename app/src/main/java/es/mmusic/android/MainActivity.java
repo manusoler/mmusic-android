@@ -241,6 +241,8 @@ public final class MainActivity extends Activity {
     private final Runnable reconnectPlayer = this::connectPlayer;
     private AlertDialog queueDialog, queueTrackDialog;
     private boolean savingQueuePlaylist;
+    private TextView queueSaveButton;
+    private AlertDialog httpWarning;
     private QueueRows queueRows;
     private AlertDialog trackDialog;
     private LyricsRows lyricsRows;
@@ -928,6 +930,7 @@ public final class MainActivity extends Activity {
         }
         if (destination.section == Section.RANK) {
             rankStatus = label("", 14, MUTED);
+            rankStatus.setPadding(0, dp(8), 0, 0);
             rootBody.addView(rankStatus);
         }
         if (refreshableTrackList(destination.section)) updateTrackListRefresh();
@@ -1059,7 +1062,7 @@ public final class MainActivity extends Activity {
             });
         }
         if (filterable) addTrackFilter(playable, list, rows, playButton, shuffleButton);
-        rootBody.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        listArea.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         if (destination.section == Section.ALBUMS || data.more) addPagination();
         reportFirstContent();
     }
@@ -1092,7 +1095,7 @@ public final class MainActivity extends Activity {
         TextView empty = label("Ninguna canción coincide con el filtro.", 14, MUTED);
         empty.setGravity(Gravity.CENTER);
         empty.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        rootBody.addView(empty, new LinearLayout.LayoutParams(-1, 0, 1));
+        listArea.addView(empty, new LinearLayout.LayoutParams(-1, 0, 1));
         results.setEmptyView(empty);
 
         class FilterInput implements TextWatcher, View.OnAttachStateChangeListener {
@@ -1216,7 +1219,7 @@ public final class MainActivity extends Activity {
         moreButton = button("Cargar más", false, this::loadMore);
         LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(44));
         placement.topMargin = dp(4);
-        rootBody.addView(moreButton, placement);
+        listArea.addView(moreButton, placement);
         updateMore();
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
             private int scrollState = SCROLL_STATE_IDLE;
@@ -1638,6 +1641,8 @@ public final class MainActivity extends Activity {
     }
 
     private LinearLayout rootBody;
+    // Where lists, pagination and status messages go: rootBody, or the right pane in short landscape screens.
+    private LinearLayout listArea;
 
     private void screen() {
         createRoot();
@@ -1683,8 +1688,25 @@ public final class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(dp(48), dp(48)));
         root.addView(header, new LinearLayout.LayoutParams(-1, dp(58)));
 
+        android.content.res.Configuration config = getResources().getConfiguration();
+        boolean split = config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                && config.screenHeightDp < 480;
         rootBody = column();
-        root.addView(rootBody, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (split) {
+            // Short landscape screens cannot stack the page header above the list, so show them side by side.
+            LinearLayout panes = new LinearLayout(this);
+            ScrollView intro = new ScrollView(this);
+            intro.addView(rootBody);
+            panes.addView(intro, new LinearLayout.LayoutParams(0, -1, 1));
+            listArea = column();
+            LinearLayout.LayoutParams results = new LinearLayout.LayoutParams(0, -1, 1.25f);
+            results.leftMargin = dp(16);
+            panes.addView(listArea, results);
+            root.addView(panes, new LinearLayout.LayoutParams(-1, 0, 1));
+        } else {
+            listArea = rootBody;
+            root.addView(rootBody, new LinearLayout.LayoutParams(-1, 0, 1));
+        }
         String title = destination.section == Section.PLAYLIST_PICKER || destination.section == Section.SIMILAR
                 ? destination.section.label
                 : detail && page != null && page.parent != null ? page.parent.name : destination.label;
@@ -1761,8 +1783,9 @@ public final class MainActivity extends Activity {
         if (destination.section == Section.SEARCH) {
             addSearchField();
             searchBody = column();
-            rootBody.addView(searchBody, new LinearLayout.LayoutParams(-1, 0, 1));
+            listArea.addView(searchBody, new LinearLayout.LayoutParams(-1, 0, 1));
             rootBody = searchBody;
+            listArea = searchBody;
         }
 
         makePlayer();
@@ -1873,6 +1896,29 @@ public final class MainActivity extends Activity {
         addTab(tabs, Section.PLAYLISTS, R.drawable.ic_playlists);
         addTab(tabs, Section.FAVORITES, R.drawable.ic_favorites);
         addTab(tabs, Section.RANK, R.drawable.ic_rank);
+        // With large fonts, shrink every label to one shared size instead of splitting or clipping words.
+        tabs.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left == oldRight - oldLeft) return;
+            float preferred = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 12,
+                    getResources().getDisplayMetrics());
+            float size = preferred;
+            android.graphics.Paint paint = new android.graphics.Paint();
+            for (int i = 0; i < tabs.getChildCount(); i++) {
+                TextView caption = (TextView) ((LinearLayout) tabs.getChildAt(i)).getChildAt(1);
+                int available = caption.getWidth() - caption.getTotalPaddingLeft() - caption.getTotalPaddingRight();
+                paint.set(caption.getPaint());
+                paint.setTextSize(preferred);
+                float needed = paint.measureText(caption.getText().toString());
+                if (available > 0 && needed > available) size = Math.min(size, preferred * available / needed);
+            }
+            float shared = Math.max(dp(9), (float) Math.floor(size));
+            for (int i = 0; i < tabs.getChildCount(); i++) {
+                TextView caption = (TextView) ((LinearLayout) tabs.getChildAt(i)).getChildAt(1);
+                if (caption.getTextSize() != shared) {
+                    caption.post(() -> caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, shared));
+                }
+            }
+        });
         int height = getResources().getConfiguration().fontScale > 1.3f ? 76 : 64;
         LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(height));
         placement.topMargin = dp(7);
@@ -1907,7 +1953,7 @@ public final class MainActivity extends Activity {
 
         TextView caption = label(section.label, 12, active ? TEXT : MUTED);
         caption.setGravity(Gravity.CENTER);
-        caption.setMaxLines(2);
+        caption.setSingleLine(true);
         caption.setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
         caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         tab.addView(caption, new LinearLayout.LayoutParams(-1, -2));
@@ -2161,10 +2207,15 @@ public final class MainActivity extends Activity {
 
             Runnable verify = () -> testConnection(account, secret, connect, status);
             if (account.server.regionMatches(true, 0, "http://", 0, 7)) {
-                new android.app.AlertDialog.Builder(this).setTitle("Conexión HTTP")
+                if (httpWarning != null && httpWarning.isShowing()) return;
+                LinearLayout setupRoot = root;
+                httpWarning = new AlertDialog.Builder(this).setTitle("Conexión HTTP")
                         .setMessage("HTTP envía el tráfico sin cifrar. Usa una red local de confianza.")
                         .setNegativeButton("Cancelar", null)
-                        .setPositiveButton("Conectar", (dialog, which) -> verify.run()).show();
+                        .setPositiveButton("Conectar", (dialog, which) -> {
+                            // The form may have been replaced while the warning was open.
+                            if (!connecting && setup && root == setupRoot) verify.run();
+                        }).show();
             } else {
                 verify.run();
             }
@@ -2796,8 +2847,19 @@ public final class MainActivity extends Activity {
         if (player == null || player.getMediaItemCount() == 0 || queueDialog != null) return;
         QueueRows adapter = new QueueRows(player);
         queueRows = adapter;
+        // Three dialog buttons do not fit in Spanish and get stacked and clipped, so keep them in the header.
+        LinearLayout header = adapter.header();
+        LinearLayout actions = line();
+        actions.setPadding(0, dp(12), 0, 0);
+        TextView current = button("Pista actual", false, () -> {});
+        actions.addView(current, new LinearLayout.LayoutParams(0, dp(48), 1));
+        queueSaveButton = button("Guardar lista", false, () -> showSaveQueuePlaylist(player));
+        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, dp(48), 1);
+        second.leftMargin = dp(8);
+        actions.addView(queueSaveButton, second);
+        header.addView(actions, new LinearLayout.LayoutParams(-1, -2));
         queueDialog = new AlertDialog.Builder(this)
-                .setCustomTitle(adapter.header())
+                .setCustomTitle(header)
                 .setAdapter(adapter, (dialog, position) -> {
                     if (controller != player || position >= adapter.getCount()) return;
                     int index = adapter.mediaIndex(position);
@@ -2807,8 +2869,6 @@ public final class MainActivity extends Activity {
                     if (player.getPlaybackState() == Player.STATE_IDLE) player.prepare();
                     player.play();
                 })
-                .setPositiveButton("Guardar lista", null)
-                .setNeutralButton("Pista actual", null)
                 .setNegativeButton("Cerrar", null)
                 .create();
         queueDialog.setOnDismissListener(dialog -> {
@@ -2816,14 +2876,14 @@ public final class MainActivity extends Activity {
             queueTrackDialog = null;
             queueDialog = null;
             queueRows = null;
+            queueSaveButton = null;
         });
         queueDialog.show();
         setQueueSaveEnabled(!savingQueuePlaylist);
-        queueDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> showSaveQueuePlaylist(player));
         ListView queueList = queueDialog.getListView();
         queueList.setFastScrollEnabled(adapter.getCount() > 40);
         showCurrentQueueRow(queueList, adapter);
-        queueDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> showCurrentQueueRow(queueList, adapter));
+        current.setOnClickListener(v -> showCurrentQueueRow(queueList, adapter));
         queueList.setOnItemLongClickListener((parent, view, position, id) ->
                 showQueueActions(player, adapter, position));
     }
@@ -2904,10 +2964,10 @@ public final class MainActivity extends Activity {
     }
 
     private void setQueueSaveEnabled(boolean enabled) {
-        if (queueDialog != null) {
-            TextView save = queueDialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            save.setEnabled(enabled);
-            save.setText(enabled ? "Guardar lista" : "Guardando…");
+        if (queueSaveButton != null) {
+            queueSaveButton.setEnabled(enabled);
+            queueSaveButton.setAlpha(enabled ? 1f : .45f);
+            queueSaveButton.setText(enabled ? "Guardar lista" : "Guardando…");
         }
     }
 
@@ -2987,7 +3047,7 @@ public final class MainActivity extends Activity {
             updateOrder();
         }
 
-        View header() {
+        LinearLayout header() {
             LinearLayout header = column();
             header.setPaddingRelative(dp(24), dp(18), dp(24), dp(10));
             TextView title = label("Cola de reproducción", 20, TEXT);
@@ -3129,7 +3189,7 @@ public final class MainActivity extends Activity {
         caption.setPadding(dp(12), dp(12), dp(12), dp(12));
         box.addView(caption);
         if (retry != null) box.addView(button("Reintentar", false, retry), new LinearLayout.LayoutParams(-2, dp(46)));
-        rootBody.addView(box, new LinearLayout.LayoutParams(-1, 0, 1));
+        listArea.addView(box, new LinearLayout.LayoutParams(-1, 0, 1));
     }
 
     private final class Rows extends BaseAdapter implements SectionIndexer {
@@ -3205,7 +3265,7 @@ public final class MainActivity extends Activity {
             addView(cover, new LayoutParams(-1, dp(132)));
 
             title = label("", 16, TEXT);
-            title.setLines(2);
+            title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
             title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             title.setPadding(dp(2), dp(6), dp(2), 0);
@@ -3321,6 +3381,10 @@ public final class MainActivity extends Activity {
         EditText field = new EditText(this);
         field.setInputType(type);
         field.setSingleLine(true);
+        // setSingleLine replaces the transformation that hides passwords.
+        if ((type & InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_PASSWORD) {
+            field.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+        }
         field.setTextSize(16);
         field.setTextColor(TEXT);
         field.setHintTextColor(MUTED);
