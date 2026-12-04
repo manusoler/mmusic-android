@@ -1409,6 +1409,9 @@ public final class MainActivity extends Activity {
             artistLink.setEllipsize(TextUtils.TruncateAt.END);
             artistLink.setMinHeight(dp(48));
             text.addView(artistLink, new LinearLayout.LayoutParams(-1, -2));
+        } else if (playlist && !subtitle.isEmpty()) {
+            // Name what the bare user name is: the owner of the list.
+            text.addView(label("De " + subtitle, 14, MUTED));
         } else if (!subtitle.isEmpty()) {
             text.addView(label(subtitle, 18, TEXT));
         }
