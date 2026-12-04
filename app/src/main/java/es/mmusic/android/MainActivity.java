@@ -1292,6 +1292,23 @@ public final class MainActivity extends Activity {
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         grid.setHorizontalSpacing(dp(12));
         grid.setVerticalSpacing(dp(14));
+        // A square cover plus its two text lines must fit the visible height (short landscape screens),
+        // so add columns until a whole tile fits.
+        grid.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            // The page header scrolls away with the grid, so the whole grid height is usable.
+            int width = right - left - grid.getPaddingLeft() - grid.getPaddingRight();
+            int height = bottom - top - dp(10);
+            if (width <= 0 || height <= 0 || right - left == oldRight - oldLeft && bottom - top == oldBottom - oldTop) return;
+            int spacing = dp(12);
+            int cover = Math.max(dp(72), height - dp(76));
+            int natural = Math.max(1, (width + spacing) / (dp(132) + spacing));
+            int fitting = (int) Math.ceil((width + spacing) / (double) (cover + spacing));
+            int columns = Math.max(natural, fitting);
+            int wanted = columns == natural ? GridView.AUTO_FIT : columns;
+            if (grid.getNumColumns() != columns || wanted == GridView.AUTO_FIT) {
+                grid.post(() -> grid.setNumColumns(wanted));
+            }
+        });
         return grid;
     }
 
@@ -1780,6 +1797,9 @@ public final class MainActivity extends Activity {
             // Short landscape screens cannot stack the page header above the list, so show them side by side.
             LinearLayout panes = new LinearLayout(this);
             ScrollView intro = new ScrollView(this);
+            // Fade the cut edge so it is clear the pane scrolls to more controls.
+            intro.setVerticalFadingEdgeEnabled(true);
+            intro.setFadingEdgeLength(dp(28));
             intro.addView(rootBody);
             panes.addView(intro, new LinearLayout.LayoutParams(0, -1, 1));
             listArea = column();
