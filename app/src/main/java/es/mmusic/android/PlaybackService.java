@@ -30,6 +30,7 @@ import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
+import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
 import androidx.media3.session.SessionCommand;
@@ -155,6 +156,11 @@ public final class PlaybackService extends MediaSessionService implements Player
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build();
         player.addListener(this);
+
+        // The status bar and the notification show the app's note, not Media3's generic play symbol.
+        DefaultMediaNotificationProvider notifications = new DefaultMediaNotificationProvider.Builder(this).build();
+        notifications.setSmallIcon(R.drawable.ic_note);
+        setMediaNotificationProvider(notifications);
 
         Intent intent = new Intent(this, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE);
