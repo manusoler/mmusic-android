@@ -1449,12 +1449,17 @@ public final class MainActivity extends Activity {
                         results.post(() -> {
                             if (list != results) return;
                             // scrollListBy fills the rows it uncovers at once, so walk to the saved row directly.
+                            int[] lastShift = {Integer.MIN_VALUE};
                             for (int step = 0; step < 500 && results.getChildCount() != 0; step++) {
                                 int index = wanted - results.getFirstVisiblePosition();
                                 if (index >= 0 && index < results.getChildCount()) {
                                     int shift = results.getChildAt(index).getTop() - (results.getPaddingTop() + target);
-                                    if (shift != 0) results.scrollListBy(shift);
-                                    break;
+                                    // One call moves at most the list's height less its padding, which a tall header
+                                    // (large text) can make shorter than the distance: repeat until the row is in place.
+                                    if (shift == 0 || shift == lastShift[0]) break;
+                                    lastShift[0] = shift;
+                                    results.scrollListBy(shift);
+                                    continue;
                                 }
                                 int before = results.getFirstVisiblePosition();
                                 results.scrollListBy(index < 0 ? -results.getHeight() / 2 : results.getHeight() / 2);
