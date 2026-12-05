@@ -2491,6 +2491,9 @@ public final class MainActivity extends Activity {
     }
 
     private void showSettings() {
+        // The dialog would otherwise open on top of the search keyboard, with its buttons under the keys.
+        View focused = getCurrentFocus();
+        if (focused != null) getSystemService(InputMethodManager.class).hideSoftInputFromWindow(focused.getWindowToken(), 0);
         // Each option says how it is set now, so it is not necessary to open it to find out.
         Uri server = api == null ? null : Uri.parse(api.server);
         String account = api == null ? "" : api.user + (server == null || server.getAuthority() == null ? ""
