@@ -1038,7 +1038,7 @@ public final class MainActivity extends Activity {
             heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
             albums.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-            albums.addView(albumLayoutButton(), new LinearLayout.LayoutParams(-2, dp(48)));
+            albums.addView(albumLayoutButton(), new LinearLayout.LayoutParams(-2, -2));
             LinearLayout.LayoutParams separated = new LinearLayout.LayoutParams(-1, -2);
             separated.topMargin = dp(10);
             rootBody.addView(albums, separated);
@@ -2222,10 +2222,10 @@ public final class MainActivity extends Activity {
         order.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         order.setSingleLine(true);
         order.setEllipsize(TextUtils.TruncateAt.END);
-        filters.addView(order, new LinearLayout.LayoutParams(0, dp(48), 1));
+        filters.addView(order, new LinearLayout.LayoutParams(0, -1, 1));
 
         if (page != null && !page.items.isEmpty()) {
-            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-2, dp(48));
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-2, -2);
             placement.leftMargin = dp(8);
             filters.addView(albumLayoutButton(), placement);
         }
@@ -2233,8 +2233,12 @@ public final class MainActivity extends Activity {
     }
 
     private TextView albumLayoutButton() {
-        TextView layout = button(gridAlbums ? "Ver lista" : "Ver cuadrícula", false, this::changeAlbumLayout);
+        // «Lista» alone would read as a playlist, which is what the word means everywhere else in the app.
+        TextView layout = button(gridAlbums ? "Vista de lista" : "Vista de cuadrícula", false, this::changeAlbumLayout);
         layout.setContentDescription(gridAlbums ? "Ver álbumes en lista" : "Ver álbumes en cuadrícula");
+        // With large text the label takes two lines instead of squeezing its neighbour to a few letters.
+        layout.setMaxWidth(Math.round(getResources().getDisplayMetrics().widthPixels * 0.4f));
+        layout.setMaxLines(2);
         return layout;
     }
 
