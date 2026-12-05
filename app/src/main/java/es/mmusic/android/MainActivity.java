@@ -4118,6 +4118,9 @@ public final class MainActivity extends Activity {
                     case ARTIST -> data.count == 1 ? "1 álbum" : data.count + " álbumes";
                     case PLAYLIST -> songCount(data.count) + (data.owner.isEmpty() ? "" : "  ·  " + data.owner);
                     case GENRE -> songCount(data.count);
+                    // On an artist's page every album shares that artist, so show the year, as the grid does.
+                    case ALBUM -> destination.section == Section.ARTIST
+                            ? (data.year > 0 ? Integer.toString(data.year) : "") : data.artist;
                     default -> data.artist;
                 };
                 caption.setContentDescription(null);
