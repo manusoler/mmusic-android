@@ -281,6 +281,7 @@ public final class MainActivity extends Activity {
     private AlertDialog httpWarning;
     // The server form, so a rotation or a trip to another app does not throw away what was typed.
     private EditText setupUrl, setupUser, setupPassword;
+    private Runnable hidePassword;
     private Bundle formDraft;
     // A list whose header has not yet set its padding and restored its position.
     private AbsListView unsettledList;
@@ -492,6 +493,11 @@ public final class MainActivity extends Activity {
         } else if (!setup && showingRefreshableTrackList() && trackListExpired(page)) {
             refreshTrackList();
         }
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        if (hidePassword != null) hidePassword.run();
     }
 
     @Override protected void onStop() {
@@ -2672,17 +2678,22 @@ public final class MainActivity extends Activity {
         }
         // A password typed on a phone keyboard is easy to get wrong; let the person check it.
         ImageButton reveal = iconButton(R.drawable.ic_eye, "Mostrar contraseña", () -> {});
-        reveal.setOnClickListener(v -> {
-            boolean hidden = field.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod;
-            int start = field.getSelectionStart(), end = field.getSelectionEnd();
-            field.setTransformationMethod(hidden ? null
-                    : android.text.method.PasswordTransformationMethod.getInstance());
-            field.setSelection(start, end);
-            updateIcon(reveal, hidden ? R.drawable.ic_eye_off : R.drawable.ic_eye,
-                    hidden ? "Ocultar contraseña" : "Mostrar contraseña");
-        });
+        reveal.setOnClickListener(v -> showPassword(field, reveal,
+                field.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod));
+        // Leaving the app masks it again, so the Recents thumbnail never shows the password.
+        hidePassword = () -> showPassword(field, reveal, false);
         form.addView(clearableField(field, reveal, 54), new LinearLayout.LayoutParams(-1, dp(54)));
         return field;
+    }
+
+    private void showPassword(EditText field, ImageButton reveal, boolean visible) {
+        int start = field.getSelectionStart(), end = field.getSelectionEnd();
+        field.setTransformationMethod(visible ? null : android.text.method.PasswordTransformationMethod.getInstance());
+        field.setSelection(start, end);
+        updateIcon(reveal, visible ? R.drawable.ic_eye_off : R.drawable.ic_eye,
+                visible ? "Ocultar contraseña" : "Mostrar contraseña");
+        // While it is readable, the system keeps no screenshot of this screen for Recents.
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!visible);
     }
 
     private void testConnection(Navidrome account, String password, TextView button, TextView status) {
@@ -3690,6 +3701,8 @@ public final class MainActivity extends Activity {
     }
 
     private void createRoot() {
+        hidePassword = null;
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(true);
         root = column();
         root.setBackgroundColor(BACKGROUND);
         root.setFocusableInTouchMode(true);
