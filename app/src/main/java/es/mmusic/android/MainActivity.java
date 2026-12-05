@@ -3984,6 +3984,9 @@ public final class MainActivity extends Activity {
             if (largeText) {
                 title.setSingleLine(false);
                 title.setMaxLines(2);
+                // The caption gathers duration, plays and artist; one line would cut the artist off.
+                caption.setSingleLine(false);
+                caption.setMaxLines(2);
             }
             labels.addView(title);
             labels.addView(caption);
