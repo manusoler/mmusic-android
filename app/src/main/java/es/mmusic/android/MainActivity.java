@@ -2088,6 +2088,8 @@ public final class MainActivity extends Activity {
         keepWordsWhole(heading);
         // Screen readers can jump between headings to find their way around a page.
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        // A titled pane is announced by screen readers when it appears, so arriving at a page says which one.
+        if (Build.VERSION.SDK_INT >= 28) rootBody.setAccessibilityPaneTitle(title);
         searchHeading = destination.section == Section.SEARCH ? heading : null;
         pageHeading = heading;
         brandName = nested ? title : null;
