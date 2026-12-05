@@ -1626,7 +1626,7 @@ public final class MainActivity extends Activity {
         // The page is rebuilt right after the removal, so the bottom bars only get their place on a later layout.
         decor.getViewTreeObserver().addOnGlobalLayoutListener(placeFavoriteUndo);
         bar.announceForAccessibility(removed.getText() + ". Deshacer disponible");
-        main.postDelayed(hideFavoriteUndo, 8_000);
+        main.postDelayed(hideFavoriteUndo, undoTimeout());
     }
 
     // Sit above whatever holds the bottom of the screen: the player or the section tabs.
@@ -1644,6 +1644,14 @@ public final class MainActivity extends Activity {
 
     private void placeFavoriteUndo() {
         if (favoriteUndo != null && favoriteUndo.isShowing()) favoriteUndo.update(0, undoOffset(), -1, -1);
+    }
+
+    // Eight seconds, or longer if the person asked the system for more time to act.
+    private long undoTimeout() {
+        if (Build.VERSION.SDK_INT < 29) return 8_000;
+        return getSystemService(android.view.accessibility.AccessibilityManager.class).getRecommendedTimeoutMillis(8_000,
+                android.view.accessibility.AccessibilityManager.FLAG_CONTENT_TEXT
+                        | android.view.accessibility.AccessibilityManager.FLAG_CONTENT_CONTROLS);
     }
 
     private void dismissFavoriteUndo() {
@@ -3402,7 +3410,7 @@ public final class MainActivity extends Activity {
         bar.setVisibility(View.VISIBLE);
         bar.announceForAccessibility(removed.getText() + ". Deshacer disponible");
         main.removeCallbacks(hideQueueUndo);
-        main.postDelayed(hideQueueUndo, 8_000);
+        main.postDelayed(hideQueueUndo, undoTimeout());
     }
 
     private void showCurrentQueueRow(ListView queueList, QueueRows adapter) {
