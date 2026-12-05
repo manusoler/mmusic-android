@@ -1965,7 +1965,7 @@ public final class MainActivity extends Activity {
                 if (!started || isDestroyed() || api != account) return;
                 try {
                     if (result.get().resultCode == SessionResult.RESULT_SUCCESS) {
-                        toast(next ? "Añadida como siguiente pista" : "Añadida al final de la cola");
+                        toast(next ? "Añadida como siguiente canción" : "Añadida al final de la cola");
                         return;
                     }
                 } catch (Exception ignored) {
@@ -3651,7 +3651,7 @@ public final class MainActivity extends Activity {
             MediaItem item = timeline.getWindow(index, window).mediaItem;
             Uri uri = item.requestMetadata.mediaUri;
             if (uri == null || !account.equals(uri.getAuthority()) || item.mediaId.isEmpty()) {
-                throw new Navidrome.ApiException("La cola contiene pistas de otra conexión.");
+                throw new Navidrome.ApiException("La cola contiene canciones de otra conexión.");
             }
             ids.add(item.mediaId);
             index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, shuffled);
@@ -3666,7 +3666,7 @@ public final class MainActivity extends Activity {
         Uri uri = item.requestMetadata.mediaUri;
         ArrayList<TrackAction> actions = new ArrayList<>();
         if (uri != null && index != player.getCurrentMediaItemIndex()) {
-            actions.add(new TrackAction("Mover después de la pista actual", () -> moveQueuedTrackNext(player, index, uri)));
+            actions.add(new TrackAction("Mover después de la canción actual", () -> moveQueuedTrackNext(player, index, uri)));
         }
         actions.add(new TrackAction("Quitar de la cola", () -> removeQueuedTrack(player, index, item)));
         if (uri != null && api.identity.equals(uri.getAuthority())) {
@@ -3697,7 +3697,7 @@ public final class MainActivity extends Activity {
             if (!started || isDestroyed() || controller != player) return;
             try {
                 if (result.get().resultCode == SessionResult.RESULT_SUCCESS) {
-                    toast("Colocada después de la pista actual");
+                    toast("Colocada después de la canción actual");
                     return;
                 }
             } catch (Exception ignored) {
@@ -3748,7 +3748,7 @@ public final class MainActivity extends Activity {
         private void updateStatus() {
             if (status == null || getCount() == 0) return;
             String mode = shuffledIndices == null ? "En orden" : "Aleatorio";
-            String summary = "Pista " + numbers.format(currentRow() + 1) + " de " + numbers.format(getCount()) + "  ·  " + mode;
+            String summary = "Canción " + numbers.format(currentRow() + 1) + " de " + numbers.format(getCount()) + "  ·  " + mode;
             if (!TextUtils.equals(status.getText(), summary)) status.setText(summary);
         }
 
@@ -3817,7 +3817,7 @@ public final class MainActivity extends Activity {
             title.setText(metadata.title);
             title.setTextColor(current ? ACCENT : TEXT);
             CharSequence artist = metadata.artist == null ? "" : metadata.artist;
-            detail.setText(current ? (artist.length() == 0 ? "Pista actual" : "Pista actual  ·  " + artist) : artist);
+            detail.setText(current ? (artist.length() == 0 ? "Canción actual" : "Canción actual  ·  " + artist) : artist);
             detail.setVisibility(detail.length() == 0 ? View.GONE : View.VISIBLE);
             updateIcon(more, R.drawable.ic_more, "Más opciones de " + metadata.title);
         }

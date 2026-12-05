@@ -138,7 +138,7 @@ public final class PlaybackSmokeTest {
                             click(described(activity, "Cola de reproducción"));
                         });
                         await(app, "position in the full album queue", activity ->
-                                dialogText("Pista 1 de 80  ·  En orden") != null);
+                                dialogText("Canción 1 de 80  ·  En orden") != null);
                         interactWithDialog("Cerrar", AccessibilityNodeInfo.ACTION_CLICK, null);
                         app.onActivity(MainActivity::onBackPressed);
                     }
@@ -182,13 +182,13 @@ public final class PlaybackSmokeTest {
                     await(app, "disabled timer", activity -> text(activity, "Temporizador") != null);
                     app.onActivity(activity -> click(described(activity, "Cola de reproducción")));
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        await(app, "first shuffled row", activity -> dialogText("Pista 1 de 2  ·  Aleatorio") != null);
+                        await(app, "first shuffled row", activity -> dialogText("Canción 1 de 2  ·  Aleatorio") != null);
                         app.onActivity(activity -> player.seekToNextMediaItem());
                         await(app, "queue position updates after changing tracks", activity ->
-                                dialogText("Pista 2 de 2  ·  Aleatorio") != null);
+                                dialogText("Canción 2 de 2  ·  Aleatorio") != null);
                         app.onActivity(activity -> player.seekToPreviousMediaItem());
                         await(app, "return to first shuffled row", activity ->
-                                dialogText("Pista 1 de 2  ·  Aleatorio") != null);
+                                dialogText("Canción 1 de 2  ·  Aleatorio") != null);
                         selectDialogRow(app, currentSongTitle.get(), true);
                         selectDialogRow(app, "Ver álbum", false);
                         await(app, "album opened directly from the queue", activity -> text(activity, SmokeNavidrome.FIRST) != null);
