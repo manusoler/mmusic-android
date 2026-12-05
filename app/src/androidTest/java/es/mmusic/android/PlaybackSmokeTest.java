@@ -229,6 +229,33 @@ public final class PlaybackSmokeTest {
                 await(app, "saved favorite albums", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
                 app.onActivity(activity -> click(text(activity, "Artistas")));
                 await(app, "saved favorite artists", activity -> text(activity, "Artista de prueba") != null);
+                app.onActivity(activity -> click(described(activity, "Más oídas")));
+                await(app, "fresh ranking from Navidrome", activity -> text(activity, "Canción del ranking") != null);
+                assertEquals(2, server.rankingRequests());
+            }
+            server.makeRankingUnavailable();
+            try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
+                await(app, "catalog after relaunch", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
+                app.onActivity(activity -> click(described(activity, "Más oídas")));
+                await(app, "saved ranking without a new scan", activity ->
+                        text(activity, "Clasificación guardada") != null && text(activity, "Canción del ranking") != null);
+                assertEquals(2, server.rankingRequests());
+                app.onActivity(activity -> click(described(activity, "Actualizar más oídas")));
+                await(app, "saved ranking remains after failed refresh", activity ->
+                        server.rankingRequests() == 3 && text(activity, "Clasificación guardada") != null
+                                && text(activity, "Canción del ranking") != null);
+            }
+            LibraryPreviewStore previews = new LibraryPreviewStore(context.getNoBackupFilesDir().toPath());
+            long now = System.currentTimeMillis();
+            LibraryPreviewStore.Ranking ranking = previews.loadRanking(account.identity, now);
+            assertNotNull(ranking);
+            previews.saveRanking(account.identity, now - TimeUnit.MINUTES.toMillis(31), ranking.items());
+            try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
+                await(app, "catalog with an older saved ranking", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
+                app.onActivity(activity -> click(described(activity, "Más oídas")));
+                await(app, "expired ranking refreshes automatically and stays visible", activity ->
+                        server.rankingRequests() == 4 && text(activity, "Clasificación guardada") != null
+                                && text(activity, "Canción del ranking") != null);
             }
         }
     }

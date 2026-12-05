@@ -37,7 +37,7 @@ final class Navidrome {
     // Enough pages for very large libraries even when the server caps each page at 100 songs.
     private static final int RANK_MAX_PAGES = 1_000;
     private static final int RANK_PAGE = 250;
-    private static final int RANK_LIMIT = 50;
+    static final int RANK_LIMIT = 50;
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final char[] HEX = "0123456789abcdef".toCharArray();
     private static final Comparator<Item> BY_PLAYS = Comparator
@@ -123,6 +123,10 @@ final class Navidrome {
         }
 
         Item(Kind kind, QueueStore.Track stored, int count, int year, int seconds) {
+            this(kind, stored, count, year, seconds, 0, true);
+        }
+
+        Item(Kind kind, QueueStore.Track stored, int count, int year, int seconds, long plays, boolean starred) {
             this.kind = kind;
             id = stored.id();
             name = stored.title();
@@ -136,9 +140,9 @@ final class Navidrome {
             this.year = year;
             this.seconds = seconds;
             disc = track = 0;
-            plays = 0;
+            this.plays = plays;
             readOnly = false;
-            starred = true;
+            this.starred = starred;
         }
 
         Item(String genre, int songCount) {

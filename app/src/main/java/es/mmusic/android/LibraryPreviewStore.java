@@ -12,7 +12,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
-final class FavoritePreviewStore {
+final class LibraryPreviewStore {
     private static final int FORMAT = 1;
     private static final int PER_KIND = 400;
     private static final int MAX_FIELD = 512;
@@ -20,12 +20,16 @@ final class FavoritePreviewStore {
     private static final int BYTES_PER_KIND = 600 * 1_024;
     private static final Object WRITES = new Object();
     private final Path file;
+    private final Path rankingFile;
 
-    FavoritePreviewStore(Path directory) {
+    record Ranking(long savedAt, List<Navidrome.Item> items) {}
+
+    LibraryPreviewStore(Path directory) {
         file = directory.resolve("favorites-preview.bin");
+        rankingFile = directory.resolve("rank-preview.bin");
     }
 
-    List<Navidrome.Item> load(String account) throws IOException {
+    List<Navidrome.Item> loadFavorites(String account) throws IOException {
         try {
             if (Files.size(file) > MAX_BYTES) return null;
             try (DataInputStream input = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
@@ -33,7 +37,7 @@ final class FavoritePreviewStore {
                 int count = input.readInt();
                 if (count < 0 || count > PER_KIND * 3) throw new IOException("Invalid favorite count");
                 ArrayList<Navidrome.Item> items = new ArrayList<>(count);
-                for (int i = 0; i < count; i++) items.add(readItem(input));
+                for (int i = 0; i < count; i++) items.add(readItem(input, false));
                 return items;
             }
         } catch (NoSuchFileException absent) {
@@ -41,15 +45,73 @@ final class FavoritePreviewStore {
         }
     }
 
-    void save(String account, List<Navidrome.Item> items) throws IOException {
+    Ranking loadRanking(String account, long now) throws IOException {
+        try {
+            if (Files.size(rankingFile) > MAX_BYTES) return null;
+            try (DataInputStream input = new DataInputStream(new BufferedInputStream(Files.newInputStream(rankingFile)))) {
+                if (input.readInt() != FORMAT || !account.equals(input.readUTF())) return null;
+                long savedAt = input.readLong();
+                int count = input.readInt();
+                if (savedAt <= 0 || savedAt > now || count < 0 || count > Navidrome.RANK_LIMIT) return null;
+                ArrayList<Navidrome.Item> items = new ArrayList<>(count);
+                for (int i = 0; i < count; i++) items.add(readItem(input, true));
+                return new Ranking(savedAt, items);
+            }
+        } catch (NoSuchFileException absent) {
+            return null;
+        }
+    }
+
+    void saveRanking(String account, long now, List<Navidrome.Item> items) throws IOException {
+        synchronized (WRITES) {
+            writeRanking(account, now, items);
+        }
+    }
+
+    void updateRanking(String account, Navidrome.Item changed, boolean starred, long now) throws IOException {
+        if (changed.kind != Navidrome.Kind.SONG) return;
+        synchronized (WRITES) {
+            Ranking ranking = loadRanking(account, now);
+            if (ranking == null) return;
+            boolean adjusted = false;
+            for (Navidrome.Item item : ranking.items()) {
+                if (FavoriteItems.matches(item, changed) && item.starred != starred) {
+                    item.starred = starred;
+                    adjusted = true;
+                }
+            }
+            if (adjusted) writeRanking(account, ranking.savedAt(), ranking.items());
+        }
+    }
+
+    private void writeRanking(String account, long savedAt, List<Navidrome.Item> items) throws IOException {
+        ArrayList<Navidrome.Item> selected = new ArrayList<>(Navidrome.RANK_LIMIT);
+        for (Navidrome.Item item : items) {
+            if (selected.size() == Navidrome.RANK_LIMIT) break;
+            if (item.kind == Navidrome.Kind.SONG && !item.id.isEmpty() && item.id.length() <= MAX_FIELD) selected.add(item);
+        }
+        writeSnapshot(rankingFile, output -> {
+            output.writeInt(FORMAT);
+            output.writeUTF(account);
+            output.writeLong(savedAt);
+            output.writeInt(selected.size());
+            for (Navidrome.Item item : selected) {
+                writeItem(output, item);
+                output.writeLong(item.plays);
+                output.writeBoolean(item.starred);
+            }
+        });
+    }
+
+    void saveFavorites(String account, List<Navidrome.Item> items) throws IOException {
         synchronized (WRITES) {
             write(account, items);
         }
     }
 
-    void update(String account, Navidrome.Item item, boolean starred) throws IOException {
+    void updateFavorites(String account, Navidrome.Item item, boolean starred) throws IOException {
         synchronized (WRITES) {
-            List<Navidrome.Item> items = load(account);
+            List<Navidrome.Item> items = loadFavorites(account);
             if (items == null) return;
             List<Navidrome.Item> adjusted = FavoriteItems.update(items, item, starred);
             if (adjusted != items) write(account, adjusted);
@@ -71,23 +133,34 @@ final class FavoritePreviewStore {
                 }
             }
         }
-        Path pending = Files.createTempFile(file.getParent(), "favorites-preview", ".new");
+        writeSnapshot(file, output -> {
+            output.writeInt(FORMAT);
+            output.writeUTF(account);
+            output.writeInt(selected.size());
+            for (Navidrome.Item item : selected) writeItem(output, item);
+        });
+    }
+
+    @FunctionalInterface
+    private interface SnapshotWriter {
+        void write(DataOutputStream output) throws IOException;
+    }
+
+    private static void writeSnapshot(Path destination, SnapshotWriter writer) throws IOException {
+        Path pending = Files.createTempFile(destination.getParent(), "library-preview", ".new");
         try {
             try (DataOutputStream output = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(pending)))) {
-                output.writeInt(FORMAT);
-                output.writeUTF(account);
-                output.writeInt(selected.size());
-                for (Navidrome.Item item : selected) writeItem(output, item);
+                writer.write(output);
             }
             if (Files.size(pending) <= MAX_BYTES) {
-                Files.move(pending, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(pending, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             }
         } finally {
             Files.deleteIfExists(pending);
         }
     }
 
-    private static Navidrome.Item readItem(DataInputStream input) throws IOException {
+    private static Navidrome.Item readItem(DataInputStream input, boolean ranking) throws IOException {
         Navidrome.Kind kind = switch (input.readUnsignedByte()) {
             case 0 -> Navidrome.Kind.SONG;
             case 1 -> Navidrome.Kind.ALBUM;
@@ -98,7 +171,12 @@ final class FavoritePreviewStore {
         if (id.isEmpty()) throw new IOException("Invalid favorite ID");
         QueueStore.Track metadata = new QueueStore.Track(id, input.readUTF(), input.readUTF(), input.readUTF(),
                 input.readUTF(), input.readUTF(), input.readUTF());
-        return new Navidrome.Item(kind, metadata, input.readInt(), input.readInt(), input.readInt());
+        int count = input.readInt();
+        int year = input.readInt();
+        int seconds = input.readInt();
+        if (ranking && kind != Navidrome.Kind.SONG) throw new IOException("Invalid ranked song");
+        return new Navidrome.Item(kind, metadata, count, year, seconds,
+                ranking ? input.readLong() : 0, !ranking || input.readBoolean());
     }
 
     private static void writeItem(DataOutputStream output, Navidrome.Item item) throws IOException {

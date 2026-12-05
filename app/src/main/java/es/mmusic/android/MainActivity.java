@@ -194,7 +194,7 @@ public final class MainActivity extends Activity {
     private CatalogMemory memory;
     private AlbumArtwork artwork;
     private AlbumPreviewStore albumPreview;
-    private FavoritePreviewStore favoritePreview;
+    private LibraryPreviewStore libraryPreview;
     private ListeningHistory listeningHistory;
     private QueueStore savedQueue;
     private TextView previewNotice, newPlaylistButton;
@@ -351,7 +351,7 @@ public final class MainActivity extends Activity {
         artwork = new AlbumArtwork(main, memory.covers, memory.diskCovers, disconnects);
         Path localFiles = getNoBackupFilesDir().toPath();
         albumPreview = new AlbumPreviewStore(localFiles);
-        favoritePreview = new FavoritePreviewStore(localFiles);
+        libraryPreview = new LibraryPreviewStore(localFiles);
         listeningHistory = new ListeningHistory(localFiles);
         savedQueue = new QueueStore(localFiles);
         store = memory.connection;
@@ -523,7 +523,7 @@ public final class MainActivity extends Activity {
             if (mode == LoadMode.FIRST_PAGE && rows == null && !showingRefreshableTrackList()) showLoading();
             load(mode);
             if (mode == LoadMode.NEXT_PAGE) updateMore();
-            else if (page != null && page.saved && rows != null) updatePreviewNotice();
+            else if (destination.section != Section.RANK && page != null && page.saved && rows != null) updatePreviewNotice();
         } else if (!setup && showingRefreshableTrackList() && trackListExpired(page)) {
             refreshTrackList();
         }
@@ -797,6 +797,10 @@ public final class MainActivity extends Activity {
             if (trackListExpired(cached)) refreshTrackList();
         } else if (cached != null && (allowCache || SystemClock.elapsedRealtime() - cached.loadedAt < CACHE_MS)) {
             showPage(cached);
+        } else if (cached != null && target.section == Section.ALBUMS) {
+            // Keep the pages already loaded and the position; check the first page quietly.
+            showPage(cached);
+            load(LoadMode.FIRST_PAGE);
         } else if (target.section == Section.SEARCH && target.id.isEmpty()) {
             showPage(new Page(null, Collections.emptyList(), false, SystemClock.elapsedRealtime()));
         } else {
@@ -829,7 +833,11 @@ public final class MainActivity extends Activity {
         boolean refreshing = pendingLoad != null;
         if (refreshTrackListButton != null) refreshTrackListButton.setEnabled(!refreshing);
         if (rankStatus != null) {
-            rankStatus.setText(refreshing ? "Actualizando clasificación…" : "Tus 50 canciones con más reproducciones");
+            if (page != null && page.saved) {
+                rankStatus.setText(refreshing ? "Clasificación guardada · Actualizando…" : "Clasificación guardada");
+            } else {
+                rankStatus.setText(refreshing ? "Actualizando clasificación…" : "Tus 50 canciones con más reproducciones");
+            }
         }
     }
 
@@ -897,43 +905,29 @@ public final class MainActivity extends Activity {
         Navidrome.AlbumOrder previewOrder = !append && target.section == Section.ALBUMS
                 ? Navidrome.AlbumOrder.read(target.id) : null;
         boolean readFavoritePreview = target.section == Section.FAVORITES && page == null;
+        boolean readRankPreview = target.section == Section.RANK && page == null;
         loadTask = catalog.submit(() -> {
             try {
                 AlbumPreviewStore.Snapshot preview = previewOrder == null ? null
                         : displayAlbumPreview(account.identity, previewOrder, generation);
                 if (readFavoritePreview) displayFavoritePreview(account.identity, generation);
-                Page result = fetch(account, target, offset);
-                main.post(() -> {
-                    if (loadGeneration != generation || isDestroyed()) return;
-                    loadTask = null;
-                    loadCancellation = null;
-                    pendingLoad = null;
-                    if (!append && target.equals(quietRefresh)) {
-                        quietRefresh = null;
-                        if (list != null) list.setAlpha(1f);
-                    }
-                    if (target.section == Section.FAVORITES) {
-                        changes.execute(() -> {
-                            try {
-                                favoritePreview.save(account.identity, result.items);
-                            } catch (IOException ignored) {
-                                // The server results remain available in memory.
+                if (readRankPreview) {
+                    Page savedRank = readSavedRanking(account.identity);
+                    if (savedRank != null) {
+                        if (SystemClock.elapsedRealtime() - savedRank.loadedAt < RANK_CACHE_MS) {
+                            main.post(() -> completeCatalogLoad(target, generation, false, account.identity, savedRank));
+                            return;
+                        }
+                        main.post(() -> {
+                            if (loadGeneration == generation && !isDestroyed() && page == null) {
+                                pages.put(target, savedRank);
+                                showPage(savedRank);
                             }
                         });
                     }
-                    Page loaded = applyCatalogPage(target, result, append);
-                    if (target.section != Section.HISTORY && target.section != Section.PLAYLIST_PICKER) {
-                        pages.put(target, loaded);
-                    }
-                    if (append) {
-                        page = loaded;
-                        rows.notifyDataSetChanged();
-                        updateMore();
-                    } else {
-                        if (page != null && (page.saved || refreshableTrackList(target.section))) rememberScroll();
-                        showPage(loaded);
-                    }
-                });
+                }
+                Page result = fetch(account, target, offset);
+                main.post(() -> completeCatalogLoad(target, generation, append, account.identity, result));
                 if (previewOrder != null && !Thread.currentThread().isInterrupted()) {
                     try {
                         albumPreview.save(account.identity, previewOrder, System.currentTimeMillis(), result.items, preview);
@@ -958,12 +952,14 @@ public final class MainActivity extends Activity {
                         pageLoadFailed = true;
                         updateMore();
                         toast(message);
-                    } else if (page != null && page.saved) {
+                    } else if (page != null && page.saved && target.section != Section.RANK) {
                         updatePreviewNotice();
                         toast(message);
                     } else if (showingRefreshableTrackList()) {
                         updateTrackListRefresh();
                         toast(message);
+                    } else if (refreshingAlbums(target, false)) {
+                        // The albums already on screen stay usable; the next visit checks again.
                     } else if (quiet && page != null) {
                         toast(message);
                     } else {
@@ -976,6 +972,71 @@ public final class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    private void completeCatalogLoad(Destination target, int generation, boolean append, String account, Page result) {
+        if (loadGeneration != generation || isDestroyed()) return;
+        loadTask = null;
+        loadCancellation = null;
+        pendingLoad = null;
+        if (!append && target.equals(quietRefresh)) {
+            quietRefresh = null;
+            if (list != null) list.setAlpha(1f);
+        }
+        if (!result.saved && refreshableTrackList(target.section)) {
+            long savedAt = System.currentTimeMillis();
+            changes.execute(() -> {
+                try {
+                    if (target.section == Section.FAVORITES) libraryPreview.saveFavorites(account, result.items);
+                    else libraryPreview.saveRanking(account, savedAt, result.items);
+                } catch (IOException ignored) {
+                    // The server results remain available in memory.
+                }
+            });
+        }
+        if (refreshingAlbums(target, append) && startsWith(page.items, result.items)) {
+            // Nothing changed at the top of the catalogue: keep every loaded page and the scroll position.
+            Page kept = new Page(page.parent, page.items, page.more, result.loadedAt);
+            pages.put(target, kept);
+            page = kept;
+            return;
+        }
+        Page loaded = applyCatalogPage(target, result, append);
+        if (target.section != Section.HISTORY && target.section != Section.PLAYLIST_PICKER) {
+            pages.put(target, loaded);
+        }
+        if (append) {
+            page = loaded;
+            rows.notifyDataSetChanged();
+            updateMore();
+        } else {
+            if (page != null && (page.saved || refreshableTrackList(target.section))) rememberScroll();
+            showPage(loaded);
+        }
+    }
+
+    private boolean refreshingAlbums(Destination target, boolean append) {
+        return !append && target.section == Section.ALBUMS && target.equals(destination) && page != null && !page.saved;
+    }
+
+    private static boolean startsWith(List<Navidrome.Item> items, List<Navidrome.Item> prefix) {
+        if (prefix.size() > items.size()) return false;
+        for (int i = 0; i < prefix.size(); i++) {
+            if (!items.get(i).id.equals(prefix.get(i).id)) return false;
+        }
+        return true;
+    }
+
+    private Page readSavedRanking(String account) {
+        try {
+            long now = System.currentTimeMillis();
+            LibraryPreviewStore.Ranking ranking = libraryPreview.loadRanking(account, now);
+            if (ranking == null) return null;
+            long loadedAt = SystemClock.elapsedRealtime() - (now - ranking.savedAt());
+            return new Page(null, ranking.items(), false, loadedAt, true, ArtistIndex.EMPTY);
+        } catch (IOException ignored) {
+            return null;
+        }
     }
 
     private AlbumPreviewStore.Snapshot displayAlbumPreview(String account, Navidrome.AlbumOrder order, int generation) {
@@ -1003,7 +1064,7 @@ public final class MainActivity extends Activity {
 
     private void displayFavoritePreview(String account, int generation) {
         try {
-            List<Navidrome.Item> items = favoritePreview.load(account);
+            List<Navidrome.Item> items = libraryPreview.loadFavorites(account);
             if (items == null) return;
             main.post(() -> {
                 if (loadGeneration == generation && !isDestroyed() && page == null) {
@@ -1085,7 +1146,7 @@ public final class MainActivity extends Activity {
     private void showPage(Page data) {
         page = data;
         prepareResults();
-        if (data.saved) {
+        if (data.saved && destination.section != Section.RANK) {
             previewNotice = button("", false, () -> {
                 if (loadTask != null) return;
                 load(LoadMode.FIRST_PAGE);
@@ -1673,9 +1734,14 @@ public final class MainActivity extends Activity {
                     item.starred = enable;
                     changes.execute(() -> {
                         try {
-                            favoritePreview.update(account.identity, item, enable);
+                            libraryPreview.updateFavorites(account.identity, item, enable);
                         } catch (IOException ignored) {
                             // The server has already applied the favorite change.
+                        }
+                        try {
+                            libraryPreview.updateRanking(account.identity, item, enable, System.currentTimeMillis());
+                        } catch (IOException ignored) {
+                            // A later refresh will replace the ranking snapshot.
                         }
                     });
                     if (page != null) reflectFavorite(page, item, enable);

@@ -25,7 +25,7 @@ fi
     "$sources/ArtworkDiskCache.java" \
     "$sources/CatalogItems.java" \
     "$sources/FavoriteItems.java" \
-    "$sources/FavoritePreviewStore.java" \
+    "$sources/LibraryPreviewStore.java" \
     "$sources/ArtistIndex.java" \
     "$sources/ListeningHistory.java" \
     "$sources/QueueOrder.java" \

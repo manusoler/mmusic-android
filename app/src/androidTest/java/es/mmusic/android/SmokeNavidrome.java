@@ -36,6 +36,8 @@ final class SmokeNavidrome implements AutoCloseable {
     private volatile List<String> savedSongs = java.util.Collections.emptyList();
     private volatile int searchRequests;
     private volatile boolean favoriteRequestsUnavailable;
+    private volatile boolean rankingUnavailable;
+    private volatile int rankingRequests;
     private volatile long shortWaitSentAt;
     private volatile long successfulRetryAt;
     private volatile int firstTrackRate;
@@ -66,6 +68,10 @@ final class SmokeNavidrome implements AutoCloseable {
     int searchRequests() { return searchRequests; }
 
     void makeFavoritesUnavailable() { favoriteRequestsUnavailable = true; }
+
+    void makeRankingUnavailable() { rankingUnavailable = true; }
+
+    int rankingRequests() { return rankingRequests; }
 
     long shortWaitNanos() { return successfulRetryAt - shortWaitSentAt; }
 
@@ -113,6 +119,15 @@ final class SmokeNavidrome implements AutoCloseable {
             sendStream(output, params.get("id"), range, params.getOrDefault("maxBitRate", "0"));
         } else if (target[0].equals("/rest/getStarred2.view") && favoriteRequestsUnavailable) {
             write(output, "503 Service Unavailable", "text/plain", "", new byte[0], 0);
+        } else if (target[0].equals("/rest/search3.view") && "".equals(params.get("query"))) {
+            rankingRequests++;
+            if (rankingUnavailable) {
+                write(output, "503 Service Unavailable", "text/plain", "", new byte[0], 0);
+            } else {
+                String ranked = "0".equals(params.get("songOffset"))
+                        ? "<song id='" + FIRST_ID + "' title='Canción del ranking' playCount='12'/>" : "";
+                sendXml(output, "<searchResult3>" + ranked + "</searchResult3>", true);
+            }
         } else if (target[0].equals("/rest/search3.view") && SEARCH_TERM.equals(params.get("query"))) {
             searchRequests++;
             sendXml(output, "<searchResult3><album id='album-one' name='" + ALBUM
