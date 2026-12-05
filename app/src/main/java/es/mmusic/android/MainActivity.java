@@ -1536,7 +1536,7 @@ public final class MainActivity extends Activity {
         }
         String info = switch (item.kind) {
             case ARTIST -> item.count == 1 ? "1 álbum" : item.count + " álbumes";
-            case PLAYLIST -> songCount(item.count) + (item.seconds > 0 ? "  ·  " + formatTime(item.seconds) : "");
+            case PLAYLIST -> songCount(item.count) + (item.seconds > 0 ? "  ·  " + totalTime(item.seconds) : "");
             default -> songCount(item.count) + (item.year > 0 ? "  ·  " + item.year : "");
         };
         text.addView(label(info, 14, MUTED));
@@ -4179,6 +4179,14 @@ public final class MainActivity extends Activity {
 
     private void toast(String message) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    /** A playlist's length, written so that it does not read as a time of day: «1 h 5 min», «42 min». */
+    private static String totalTime(long seconds) {
+        long minutes = (seconds + 30) / 60;
+        if (minutes < 1) return seconds + " s";
+        if (minutes < 60) return minutes + " min";
+        return minutes / 60 + " h" + (minutes % 60 == 0 ? "" : " " + minutes % 60 + " min");
     }
 
     private static String formatTime(long seconds) {
