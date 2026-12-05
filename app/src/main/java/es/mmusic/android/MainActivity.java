@@ -723,10 +723,16 @@ public final class MainActivity extends Activity {
     }
 
     private void select(Section section) {
+        boolean reselected = history.isEmpty() && destination != null && destination.section == section;
         history.clear();
         Destination target = section == Section.ALBUMS
                 ? albumDestination(Navidrome.AlbumOrder.read(libraryPreferences.getString("album_order", null)))
                 : new Destination(section, "", section.label);
+        if (reselected) {
+            // Tapping the tab you are on goes back to the top of its list, as across Android.
+            positions.remove(scrollKey(target));
+            unsettledList = list;
+        }
         navigate(target, false);
     }
 
