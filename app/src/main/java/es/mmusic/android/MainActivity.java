@@ -1881,12 +1881,21 @@ public final class MainActivity extends Activity {
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(dialogTitle).setView(form)
                 .setNegativeButton("Cancelar", null).setPositiveButton("Crear", null).create();
         dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String title = name.getText().toString().trim();
-            if (title.isEmpty()) {
-                name.setError("Introduce un nombre");
-                return;
+        android.widget.Button createButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        // An empty name keeps Crear disabled instead of a setError popup that covers the buttons.
+        createButton.setTextColor(new ColorStateList(
+                new int[][] {{-android.R.attr.state_enabled}, {}}, new int[] {DIMMED, ACCENT}));
+        createButton.setEnabled(false);
+        name.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                createButton.setEnabled(!text.toString().trim().isEmpty());
             }
+            @Override public void afterTextChanged(Editable text) {}
+        });
+        createButton.setOnClickListener(v -> {
+            String title = name.getText().toString().trim();
+            if (title.isEmpty()) return;
             create.accept(title);
             dialog.dismiss();
         });
