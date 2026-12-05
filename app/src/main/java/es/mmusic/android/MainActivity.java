@@ -1492,7 +1492,10 @@ public final class MainActivity extends Activity {
             int cover = Math.max(dp(72), height - dp(76));
             int natural = Math.max(1, (width + spacing) / (dp(132) + spacing));
             int fitting = (int) Math.ceil((width + spacing) / (double) (cover + spacing));
-            int columns = Math.max(natural, fitting);
+            // Below about 88 dp a cover is no longer recognisable and its name is cut to a few letters;
+            // past that point the tile may be taller than the grid, which then scrolls instead.
+            int readable = Math.max(1, (width + spacing) / (dp(88) + spacing));
+            int columns = Math.max(natural, Math.min(fitting, readable));
             int wanted = columns == natural ? GridView.AUTO_FIT : columns;
             if (grid.getNumColumns() != columns || wanted == GridView.AUTO_FIT) {
                 grid.post(() -> grid.setNumColumns(wanted));
