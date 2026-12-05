@@ -201,6 +201,8 @@ public final class MainActivity extends Activity {
     private TextView rankStatus;
     private ImageButton refreshTrackListButton;
     private ImageButton detailFavorite;
+    /** The song count and length under a detail page's title, which the track filter rewrites. */
+    private TextView detailInfo;
     private CatalogCache pages;
     private LruCache<ScrollKey, Scroll> positions;
     private final ArrayDeque<Destination> history = new ArrayDeque<>();
@@ -1194,6 +1196,9 @@ public final class MainActivity extends Activity {
         empty.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         listArea.addView(empty, new LinearLayout.LayoutParams(-1, 0, 1));
         results.setEmptyView(empty);
+        TextView info = detailInfo;
+        CharSequence allTracks = info == null ? null : info.getText();
+        if (info != null) info.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
 
         class FilterInput implements TextWatcher, View.OnAttachStateChangeListener {
             private Future<?> work;
@@ -1223,6 +1228,11 @@ public final class MainActivity extends Activity {
                 }
                 results.setEnabled(true);
                 setPlaybackEnabled(!matches.isEmpty());
+                // Play and Shuffle take only the matches, so the header says how many there are.
+                if (info != null) {
+                    info.setText(matches == tracks ? allTracks
+                            : matches.size() + " de " + songCount(tracks.size()));
+                }
             }
 
             private void setPlaybackEnabled(boolean enabled) {
@@ -1539,7 +1549,8 @@ public final class MainActivity extends Activity {
             case PLAYLIST -> songCount(item.count) + (item.seconds > 0 ? "  ·  " + totalTime(item.seconds) : "");
             default -> songCount(item.count) + (item.year > 0 ? "  ·  " + item.year : "");
         };
-        text.addView(label(info, 14, MUTED));
+        detailInfo = label(info, 14, MUTED);
+        text.addView(detailInfo);
         metadata.addView(text, params);
         if (item.kind == Navidrome.Kind.ARTIST || item.kind == Navidrome.Kind.ALBUM) {
             detailFavorite = iconButton(R.drawable.ic_favorites, "Añadir a favoritas", () -> changeFavorite(item));
@@ -1964,6 +1975,7 @@ public final class MainActivity extends Activity {
         rankStatus = null;
         refreshTrackListButton = null;
         detailFavorite = null;
+        detailInfo = null;
         newPlaylistButton = null;
         searchBody = null;
         searchInput = null;
