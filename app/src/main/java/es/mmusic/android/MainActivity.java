@@ -3411,7 +3411,7 @@ public final class MainActivity extends Activity {
         // Three dialog buttons do not fit in Spanish and get stacked and clipped, so keep them in the header.
         LinearLayout header = adapter.header();
         LinearLayout actions = line();
-        TextView current = button("Pista actual", false, () -> {});
+        TextView current = button("Ir a la actual", false, () -> {});
         queueSaveButton = button("Guardar lista", false, () -> showSaveQueuePlaylist(player));
         if (getResources().getConfiguration().screenHeightDp < 480) {
             // On a short (landscape) screen a separate row of actions leaves the list one or two tracks,
