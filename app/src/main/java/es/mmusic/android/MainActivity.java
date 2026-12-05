@@ -2130,7 +2130,8 @@ public final class MainActivity extends Activity {
                 : detail && page != null && page.parent != null ? page.parent.name : destination.label;
         TextView heading = label(title, 32, TEXT);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        heading.setMaxLines(2);
+        // Album and playlist names tell editions apart, so a detail page has room for long ones in full.
+        heading.setMaxLines(detail ? 4 : 2);
         heading.setEllipsize(TextUtils.TruncateAt.END);
         heading.setPadding(0, dp(8), 0, dp(10));
         // With very large fonts a long title shares its row with a button; shrink it rather than split a word.
