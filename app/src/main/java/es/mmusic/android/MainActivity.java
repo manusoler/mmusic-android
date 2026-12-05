@@ -2592,17 +2592,23 @@ public final class MainActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(-1, -1));
         LinearLayout form = column();
         form.setGravity(Gravity.CENTER_VERTICAL);
-        form.setPadding(dp(8), dp(24), dp(8), dp(28));
-        scroll.addView(form);
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.ic_music);
-        form.addView(logo, new LinearLayout.LayoutParams(dp(56), dp(56)));
-        TextView title = label("MMusic", 42, TEXT);
+        // A short landscape screen keeps the fields in view: a smaller heading and no logo above it.
+        boolean shortScreen = getResources().getConfiguration().screenHeightDp < 480;
+        form.setPadding(dp(8), shortScreen ? dp(8) : dp(24), dp(8), dp(28));
+        // Lines of text stay readable on wide screens instead of running edge to edge.
+        int formWidth = getResources().getConfiguration().screenWidthDp > 520 ? dp(480) : -1;
+        scroll.addView(form, new FrameLayout.LayoutParams(formWidth, -2, Gravity.CENTER_HORIZONTAL));
+        if (!shortScreen) {
+            ImageView logo = new ImageView(this);
+            logo.setImageResource(R.drawable.ic_music);
+            form.addView(logo, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        }
+        TextView title = label("MMusic", shortScreen ? 26 : 42, TEXT);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        title.setPadding(0, dp(14), 0, dp(4));
+        title.setPadding(0, shortScreen ? 0 : dp(14), 0, dp(4));
         form.addView(title);
-        TextView intro = label("Conecta con tu servidor Navidrome", 17, MUTED);
-        intro.setPadding(0, 0, 0, dp(22));
+        TextView intro = label("Conecta con tu servidor Navidrome", shortScreen ? 15 : 17, MUTED);
+        intro.setPadding(0, 0, 0, shortScreen ? dp(8) : dp(22));
         form.addView(intro);
 
         Bundle draft = formDraft;
