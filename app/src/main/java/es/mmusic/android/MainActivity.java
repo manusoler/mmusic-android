@@ -2593,14 +2593,21 @@ public final class MainActivity extends Activity {
             if (quality == selected) rates.check(option.getId());
             option.setOnClickListener(v -> dataUsage.setMeteredQuality(quality));
         }
-        rates.setVisibility(saver.isChecked() ? View.VISIBLE : View.GONE);
-        content.addView(rates);
+        // The options say only a bitrate, so name what they choose.
+        LinearLayout quality = column();
+        TextView qualityTitle = label("Calidad de la música en redes medidas", 14, TEXT);
+        qualityTitle.setPadding(0, dp(12), 0, dp(2));
+        if (Build.VERSION.SDK_INT >= 28) qualityTitle.setAccessibilityHeading(true);
+        quality.addView(qualityTitle);
+        quality.addView(rates);
+        quality.setVisibility(saver.isChecked() ? View.VISIBLE : View.GONE);
+        content.addView(quality);
         content.addView(label("En redes medidas, como los datos móviles, se usan las portadas ya guardadas y la "
                 + "música se pide con la calidad elegida. El ahorro real depende de que tu servidor pueda reducir la calidad.", 14, MUTED));
         saver.setOnCheckedChangeListener((button, checked) -> {
             dataUsage.setEnabled(checked);
             updateArtworkPolicy();
-            rates.setVisibility(checked ? View.VISIBLE : View.GONE);
+            quality.setVisibility(checked ? View.VISIBLE : View.GONE);
         });
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
