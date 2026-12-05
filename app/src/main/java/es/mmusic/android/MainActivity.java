@@ -2415,13 +2415,14 @@ public final class MainActivity extends Activity {
     }
 
     private void addTab(LinearLayout tabs, Section section, int icon) {
-        boolean active = destination.section == section
-                || section == Section.ALBUMS && (destination.section == Section.ALBUM
-                        || destination.section == Section.DISCOVERY || destination.section == Section.GENRES)
-                || section == Section.ARTISTS && (destination.section == Section.ARTIST
-                        || destination.section == Section.SIMILAR)
-                || section == Section.PLAYLISTS && destination.section == Section.PLAYLIST
-                || section == Section.RANK && destination.section == Section.HISTORY;
+        // The tab the user started from stays active while they go deeper (Artistas → artist → album).
+        Section root = history.isEmpty() ? destination.section : history.peekLast().section;
+        boolean active = root == section
+                || section == Section.ALBUMS && (root == Section.ALBUM
+                        || root == Section.DISCOVERY || root == Section.GENRES)
+                || section == Section.ARTISTS && (root == Section.ARTIST || root == Section.SIMILAR)
+                || section == Section.PLAYLISTS && root == Section.PLAYLIST
+                || section == Section.RANK && root == Section.HISTORY;
         LinearLayout tab = column();
         tab.setGravity(Gravity.CENTER);
         tab.setBackground(touch(Color.TRANSPARENT, 15));
