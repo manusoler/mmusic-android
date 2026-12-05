@@ -1180,7 +1180,7 @@ public final class MainActivity extends Activity {
                                 TextView playButton, TextView shuffleButton) {
         EditText query = input("Filtrar canciones", InputType.TYPE_CLASS_TEXT, trackFilterQuery);
         query.setFilters(new InputFilter[] {new InputFilter.LengthFilter(160)});
-        query.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        query.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         query.setOnEditorActionListener((view, action, event) -> {
             if (action != EditorInfo.IME_ACTION_DONE) return false;
             getSystemService(InputMethodManager.class).hideSoftInputFromWindow(query.getWindowToken(), 0);
@@ -2353,7 +2353,7 @@ public final class MainActivity extends Activity {
         EditText query = searchInput;
         query.setSelection(query.length());
         query.setFilters(new InputFilter[] {new InputFilter.LengthFilter(RecentSearches.MAX_QUERY_LENGTH)});
-        query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        query.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         query.setOnEditorActionListener((view, action, event) -> {
             if (action != EditorInfo.IME_ACTION_SEARCH) return false;
             submitSearch(query);
@@ -2667,7 +2667,7 @@ public final class MainActivity extends Activity {
                 verify.run();
             }
         });
-        password.setImeOptions(EditorInfo.IME_ACTION_GO);
+        password.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         password.setOnEditorActionListener((v, action, event) -> {
             if (action != EditorInfo.IME_ACTION_GO) return false;
             connect.performClick();
@@ -4031,6 +4031,8 @@ public final class MainActivity extends Activity {
     private EditText input(String hint, int type, String value) {
         EditText field = new EditText(this);
         field.setInputType(type);
+        // In landscape the keyboard would otherwise cover the app with its own full-screen editor.
+        field.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         field.setSingleLine(true);
         // setSingleLine replaces the transformation that hides passwords.
         if ((type & InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_PASSWORD) {
