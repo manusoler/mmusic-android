@@ -196,7 +196,7 @@ final class Navidrome {
 
     private static String normalize(String input) {
         try {
-            URI uri = new URI(input.trim()).parseServerAuthority();
+            URI uri = new URI(asciiHost(input.trim())).parseServerAuthority();
             if (("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
                     && uri.getHost() != null && uri.getRawUserInfo() == null
                     && uri.getRawQuery() == null && uri.getRawFragment() == null
@@ -207,6 +207,19 @@ final class Navidrome {
         } catch (URISyntaxException ignored) {
         }
         throw new IllegalArgumentException("Introduce una URL válida con https:// o http://.");
+    }
+
+    /** Writes an internationalized host such as música.example in its punycode form, which URI accepts. */
+    private static String asciiHost(String url) {
+        java.util.regex.Matcher parts = java.util.regex.Pattern
+                .compile("([A-Za-z][A-Za-z0-9+.-]*://)([^/?#@:\\[\\]]+)(.*)", java.util.regex.Pattern.DOTALL)
+                .matcher(url);
+        if (!parts.matches() || parts.group(2).chars().allMatch(c -> c < 128)) return url;
+        try {
+            return parts.group(1) + java.net.IDN.toASCII(parts.group(2)) + parts.group(3);
+        } catch (IllegalArgumentException invalid) {
+            return url;
+        }
     }
 
     void ping() throws IOException {
