@@ -180,7 +180,8 @@ public final class MainActivity extends Activity {
     }
 
     private record CatalogMemory(CatalogCache pages, LruCache<ScrollKey, Scroll> positions,
-                                 AlbumArtwork.Cache covers, ArtworkDiskCache diskCovers, ConnectionStore connection) {}
+                                 AlbumArtwork.Cache covers, ArtworkDiskCache diskCovers, ConnectionStore connection,
+                                 String[] draftPassword) {}
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor catalog = new ThreadPoolExecutor(
@@ -278,6 +279,9 @@ public final class MainActivity extends Activity {
         if (queueUndo != null) queueUndo.setVisibility(View.INVISIBLE);
     };
     private AlertDialog httpWarning;
+    // The server form, so a rotation or a trip to another app does not throw away what was typed.
+    private EditText setupUrl, setupUser, setupPassword;
+    private Bundle formDraft;
     // A list whose header has not yet set its padding and restored its position.
     private AbsListView unsettledList;
     private PopupWindow favoriteUndo;
@@ -329,7 +333,9 @@ public final class MainActivity extends Activity {
         Object retained = getLastNonConfigurationInstance();
         memory = retained instanceof CatalogMemory savedMemory ? savedMemory
                 : new CatalogMemory(new CatalogCache(), new LruCache<>(12), new AlbumArtwork.Cache(this),
-                        new ArtworkDiskCache(getCacheDir().toPath().resolve("artwork")), new ConnectionStore(this));
+                        new ArtworkDiskCache(getCacheDir().toPath().resolve("artwork")), new ConnectionStore(this),
+                        new String[1]);
+        formDraft = state == null ? null : state.getBundle("serverDraft");
         pages = memory.pages;
         positions = memory.positions;
         artwork = new AlbumArtwork(main, memory.covers, memory.diskCovers, disconnects);
@@ -377,6 +383,14 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        if (setup && setupUrl != null && setupUrl.isAttachedToWindow()) {
+            Bundle draft = new Bundle();
+            draft.putString("url", setupUrl.getText().toString());
+            draft.putString("user", setupUser.getText().toString());
+            state.putBundle("serverDraft", draft);
+            // The password never goes into the saved state; it only survives in memory, across a rotation.
+            memory.draftPassword()[0] = setupPassword.getText().toString();
+        }
         if (api == null || destination == null) return;
         rememberScroll();
         state.putString("account", api.identity);
@@ -2571,12 +2585,21 @@ public final class MainActivity extends Activity {
         intro.setPadding(0, 0, 0, dp(22));
         form.addView(intro);
 
+        Bundle draft = formDraft;
+        formDraft = null;
+        String typedPassword = draft != null && memory.draftPassword()[0] != null ? memory.draftPassword()[0] : "";
+        memory.draftPassword()[0] = null;
         EditText url = addField(form, "URL del servidor", "https://musica.ejemplo.com",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, api == null ? "" : api.server);
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI,
+                draft != null ? draft.getString("url", "") : api == null ? "" : api.server);
         EditText user = addField(form, "Usuario", "Usuario de Navidrome",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_NORMAL, api == null ? "" : api.user);
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_NORMAL,
+                draft != null ? draft.getString("user", "") : api == null ? "" : api.user);
         EditText password = addField(form, "Contraseña", "Contraseña de Navidrome",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, "");
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, typedPassword);
+        setupUrl = url;
+        setupUser = user;
+        setupPassword = password;
         TextView status = label(initialMessage, 14, MUTED);
         status.setPadding(0, dp(10), 0, dp(10));
         // The screen reader says whether the connection is being checked, worked or failed.
