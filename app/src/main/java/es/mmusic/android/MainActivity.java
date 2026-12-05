@@ -2656,7 +2656,8 @@ public final class MainActivity extends Activity {
                 if (httpWarning != null && httpWarning.isShowing()) return;
                 LinearLayout setupRoot = root;
                 httpWarning = new AlertDialog.Builder(this).setTitle("Conexión HTTP")
-                        .setMessage("HTTP envía el tráfico sin cifrar. Usa una red local de confianza.")
+                        .setMessage("Con HTTP, quien comparta la red puede ver lo que escuchas y usar tu cuenta. "
+                                + "Úsalo solo en una red local de confianza.")
                         .setNegativeButton("Cancelar", null)
                         .setPositiveButton("Conectar", (dialog, which) -> {
                             // The form may have been replaced while the warning was open.
