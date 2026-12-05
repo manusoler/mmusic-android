@@ -2698,7 +2698,10 @@ public final class MainActivity extends Activity {
                     status.setText(missing == user ? "Introduce el usuario." : "Introduce la contraseña.");
                     missing.requestFocus();
                 } else {
+                    // Otherwise the address is what is wrong: say so and take the person to that field.
                     status.setText(e.getMessage());
+                    url.requestFocus();
+                    url.setSelection(url.length());
                 }
                 return;
             }
