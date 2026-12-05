@@ -1880,6 +1880,8 @@ public final class MainActivity extends Activity {
         form.addView(name, new LinearLayout.LayoutParams(-1, dp(52)));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(dialogTitle).setView(form)
                 .setNegativeButton("Cancelar", null).setPositiveButton("Crear", null).create();
+        // The dialog's only task is typing a name, so open the keyboard with it.
+        dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         dialog.show();
         android.widget.Button createButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         // An empty name keeps Crear disabled instead of a setError popup that covers the buttons.
