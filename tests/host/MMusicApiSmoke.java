@@ -54,6 +54,9 @@ public final class MMusicApiSmoke {
         } catch (IllegalArgumentException expected) {}
         require(new Navidrome("https://Música.example.com:4533/nd/", "user", "secret").server
                 .equals("https://xn--msica-7ua.example.com:4533/nd"), "internationalized host");
+        require(new Navidrome("HTTP://Music.Example.COM:/Navidrome/Rest/", "user", "secret").server
+                .equals("http://music.example.com/Navidrome"), "scheme and host in lower case, path kept");
+        require(new Navidrome("http://[::1]:4533/", "user", "secret").server.equals("http://[::1]:4533"), "IPv6 host");
         api.ping();
         require(!api.stream("a/b+ c", 0).equals(api.stream("a/b+ c", 0)), "fresh salt");
         require(query(new URL(api.stream("a/b+ c", 0))).get("id").equals("a/b+ c"), "encoded track id");

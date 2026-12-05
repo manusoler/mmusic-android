@@ -18,6 +18,7 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.PriorityQueue;
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.parsers.SAXParserFactory;
@@ -201,7 +202,13 @@ final class Navidrome {
                     && uri.getHost() != null && uri.getRawUserInfo() == null
                     && uri.getRawQuery() == null && uri.getRawFragment() == null
                     && uri.getPort() <= 65535 && uri.getPort() != 0) {
-                String address = uri.toASCIIString().replaceFirst("/+$", "");
+                // Scheme and host are case-insensitive: write them in lower case so that the same server
+                // typed another way keeps the same account identity (and its queue and history).
+                String ascii = uri.toASCIIString();
+                int pathStart = ascii.indexOf("//") + 2 + uri.getRawAuthority().length();
+                String address = uri.getScheme().toLowerCase(Locale.ROOT) + "://"
+                        + uri.getHost().toLowerCase(Locale.ROOT) + (uri.getPort() == -1 ? "" : ":" + uri.getPort())
+                        + ascii.substring(pathStart).replaceFirst("/+$", "");
                 return address.replaceFirst("(?i)/rest$", "");
             }
         } catch (URISyntaxException ignored) {
