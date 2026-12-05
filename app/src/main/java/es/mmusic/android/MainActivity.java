@@ -4186,7 +4186,10 @@ public final class MainActivity extends Activity {
         return value < 10 ? "0" + value : Long.toString(value);
     }
 
-    private static String connectionError(Exception failure) {
+    private String connectionError(Exception failure) {
+        if (failure instanceof java.io.IOException && network != null && network.getActiveNetwork() == null) {
+            return "Sin conexión de red.";
+        }
         if (failure instanceof java.net.UnknownHostException) return "No se encuentra la dirección del servidor.";
         if (failure instanceof java.net.SocketTimeoutException) return "El servidor tardó demasiado en responder.";
         if (failure instanceof javax.net.ssl.SSLException) return "No se pudo verificar la conexión HTTPS del servidor.";
