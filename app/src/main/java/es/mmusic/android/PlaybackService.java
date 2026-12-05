@@ -170,7 +170,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                 .setCallback(new MediaSession.Callback() {
                     @Override public MediaSession.ConnectionResult onConnect(
                             MediaSession session, MediaSession.ControllerInfo controller) {
-                        if (!getPackageName().equals(controller.getPackageName())) {
+                        if (!isOwnController(controller)) {
                             return MediaSession.Callback.super.onConnect(session, controller);
                         }
                         return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -187,7 +187,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                         if (!move && !QueueCommand.INSERT.equals(command) && !SET_SLEEP_TIMER.equals(command)) {
                             return MediaSession.Callback.super.onCustomCommand(session, controller, command, args);
                         }
-                        if (!getPackageName().equals(controller.getPackageName())) {
+                        if (!isOwnController(controller)) {
                             return Futures.immediateFuture(new SessionResult(SessionError.ERROR_PERMISSION_DENIED));
                         }
                         if (SET_SLEEP_TIMER.equals(command)) {
@@ -200,7 +200,7 @@ public final class PlaybackService extends MediaSessionService implements Player
 
                     @Override public ListenableFuture<List<MediaItem>> onAddMediaItems(
                             MediaSession session, MediaSession.ControllerInfo controller, List<MediaItem> items) {
-                        if (!getPackageName().equals(controller.getPackageName())) {
+                        if (!isOwnController(controller)) {
                             return Futures.immediateFailedFuture(new SecurityException());
                         }
                         ArrayList<MediaItem> resolved = new ArrayList<>(items.size());
@@ -615,5 +615,14 @@ public final class PlaybackService extends MediaSessionService implements Player
         player.release();
         reports.shutdown();
         super.onDestroy();
+    }
+
+    /**
+     * Whether a controller is this app. The package name is what the controller declares, so it is checked
+     * against the calling UID, which the system fills in and another app cannot fake.
+     */
+    private boolean isOwnController(MediaSession.ControllerInfo controller) {
+        return controller.getUid() == android.os.Process.myUid()
+                && getPackageName().equals(controller.getPackageName());
     }
 }
