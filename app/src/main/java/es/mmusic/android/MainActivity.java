@@ -3411,14 +3411,31 @@ public final class MainActivity extends Activity {
         // Three dialog buttons do not fit in Spanish and get stacked and clipped, so keep them in the header.
         LinearLayout header = adapter.header();
         LinearLayout actions = line();
-        actions.setPadding(0, dp(12), 0, 0);
         TextView current = button("Pista actual", false, () -> {});
-        actions.addView(current, new LinearLayout.LayoutParams(0, -1, 1));
         queueSaveButton = button("Guardar lista", false, () -> showSaveQueuePlaylist(player));
-        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, -1, 1);
-        second.leftMargin = dp(8);
-        actions.addView(queueSaveButton, second);
-        header.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+        if (getResources().getConfiguration().screenHeightDp < 480) {
+            // On a short (landscape) screen a separate row of actions leaves the list one or two tracks,
+            // so the actions go beside the title.
+            LinearLayout title = header;
+            title.setPadding(0, 0, 0, 0);
+            header = column();
+            header.setPaddingRelative(dp(24), dp(12), dp(24), dp(6));
+            LinearLayout top = line();
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+            top.addView(current, new LinearLayout.LayoutParams(-2, -2));
+            LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(-2, -2);
+            second.leftMargin = dp(8);
+            top.addView(queueSaveButton, second);
+            header.addView(top, new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            actions.setPadding(0, dp(12), 0, 0);
+            actions.addView(current, new LinearLayout.LayoutParams(0, -1, 1));
+            LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, -1, 1);
+            second.leftMargin = dp(8);
+            actions.addView(queueSaveButton, second);
+            header.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+        }
         // A removed track can be put back for a few seconds, in case the tap was a mistake.
         queueUndo = line();
         queueUndo.setVisibility(View.GONE);
