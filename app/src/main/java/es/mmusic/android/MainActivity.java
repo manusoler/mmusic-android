@@ -382,6 +382,7 @@ public final class MainActivity extends Activity {
                 }
             });
         });
+        watchBack();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -563,7 +564,18 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (connecting) return;
+        if (!goBack()) super.onBackPressed();
+    }
+
+    /** Whether Back stays inside the app; otherwise the system may preview going home. */
+    private boolean handlesBack() {
+        return connecting || setup && api != null || expanded || !history.isEmpty()
+                || destination != null && destination.section != Section.ALBUMS;
+    }
+
+    private boolean goBack() {
+        if (!handlesBack()) return false;
+        if (connecting) return true;
         if (setup && api != null) {
             navigate(destination, true);
         } else if (expanded) {
@@ -574,9 +586,31 @@ public final class MainActivity extends Activity {
         } else if (destination != null && destination.section != Section.ALBUMS) {
             // Albums is the start tab: Back from another tab returns there before leaving the app.
             select(Section.ALBUMS);
-        } else {
-            super.onBackPressed();
         }
+        return true;
+    }
+
+    /** On Android 13 and later Back goes through a callback, registered only while the app has a step to go back to. */
+    private void watchBack() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        android.window.OnBackInvokedCallback callback = () -> {
+            if (!goBack()) super.onBackPressed();
+        };
+        boolean[] registered = {false};
+        getWindow().getDecorView().getViewTreeObserver().addOnPreDrawListener(() -> {
+            // Every change of page, player or form redraws the window, so checking here keeps the callback current.
+            boolean wanted = handlesBack();
+            if (wanted != registered[0]) {
+                registered[0] = wanted;
+                if (wanted) {
+                    getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+                } else {
+                    getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(callback);
+                }
+            }
+            return true;
+        });
     }
 
     private void restorePlayerIfNeeded() {
