@@ -1606,7 +1606,9 @@ public final class MainActivity extends Activity {
         bar.setBackground(round(SURFACE, 12));
         bar.setElevation(dp(6));
         String name = item.name.isEmpty() ? "" : " " + item.name;
-        TextView removed = label("Quitada de favoritas:" + name, 14, TEXT);
+        // Songs are feminine in Spanish («canción»); albums and artists are not.
+        String removedWord = item.kind == Navidrome.Kind.SONG ? "Quitada" : "Quitado";
+        TextView removed = label(removedWord + " de favoritas:" + name, 14, TEXT);
         removed.setMaxLines(2);
         removed.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(removed, new LinearLayout.LayoutParams(0, -2, 1));
