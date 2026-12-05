@@ -3999,6 +3999,12 @@ public final class MainActivity extends Activity {
             int width = MeasureSpec.getSize(widthSpec);
             if (width > 0) cover.getLayoutParams().height = width;
             super.onMeasure(widthSpec, heightSpec);
+            // GridView does not even out row heights: reserve the second title line below the artist
+            // so a one-line tile is as tall as a two-line neighbour and the next row keeps its spacing.
+            int missing = title.getMaxLines() - Math.max(1, title.getLineCount());
+            if (missing > 0 && MeasureSpec.getMode(heightSpec) != MeasureSpec.EXACTLY) {
+                setMeasuredDimension(getMeasuredWidth(), getMeasuredHeight() + missing * title.getLineHeight());
+            }
         }
 
         @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
