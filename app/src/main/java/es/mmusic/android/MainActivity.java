@@ -958,7 +958,7 @@ public final class MainActivity extends Activity {
                     } else if (showingRefreshableTrackList()) {
                         updateTrackListRefresh();
                         toast(message);
-                    } else if (refreshingAlbums(target, false)) {
+                    } else if (!quiet && refreshingAlbums(target, false)) {
                         // The albums already on screen stay usable; the next visit checks again.
                     } else if (quiet && page != null) {
                         toast(message);
