@@ -31,6 +31,13 @@ android {
 
     testBuildType 'smoke'
 
+    packaging {
+        resources {
+            // The app is plain Java: Kotlin metadata and library version stamps would only add bytes to the APK.
+            excludes += ['kotlin/**', 'META-INF/*.version']
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
