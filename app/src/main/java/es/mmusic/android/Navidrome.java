@@ -53,8 +53,8 @@ final class Navidrome {
         TITLE("Por título", "alphabeticalByName"),
         ARTIST("Por artista", "alphabeticalByArtist"),
         NEWEST("Novedades", "newest"),
-        RECENT("Escuchados recientemente", "recent"),
-        FREQUENT("Más escuchados", "frequent");
+        RECENT("Oídos recientemente", "recent"),
+        FREQUENT("Más oídos", "frequent");
 
         final String label, apiValue;
 
