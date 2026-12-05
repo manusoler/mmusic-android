@@ -292,6 +292,12 @@ public final class MainActivity extends Activity {
     private final ViewTreeObserver.OnGlobalLayoutListener placeFavoriteUndo = this::placeFavoriteUndo;
     private QueueRows queueRows;
     private AlertDialog trackDialog;
+    private boolean trackDialogLyrics;
+    private AlertDialog settingsDialog;
+    /** A dialog that was open when the activity was recreated (rotation, font size), to show again. */
+    private String reopenDialog;
+    /** The player dialog that onStop closed; the state is saved after onStop on Android 9 and later. */
+    private String dialogAtStop;
     private LyricsRows lyricsRows;
     private final LruCache<String, SongLyrics> recentLyrics = new LruCache<>(3);
     private Future<?> trackLookup;
@@ -312,6 +318,7 @@ public final class MainActivity extends Activity {
         @Override public void onEvents(Player player, Player.Events events) {
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) && trackDialog != null) trackDialog.dismiss();
             updatePlayer();
+            reopenPlayerDialog();
             if (queueRows == null) return;
             if (player.getMediaItemCount() == 0) {
                 queueDialog.dismiss();
@@ -406,10 +413,27 @@ public final class MainActivity extends Activity {
         state.putBoolean("serverForm", setup);
         state.putString("trackFilter", trackFilterQuery);
         state.putString("favoriteTab", favoriteTab.name());
+        String openDialog = dialogAtStop != null ? dialogAtStop : openPlayerDialog();
+        if (openDialog == null && settingsDialog != null && settingsDialog.isShowing()) openDialog = "settings";
+        if (openDialog != null) state.putString("openDialog", openDialog);
         if (destination.section == Section.SEARCH && searchInput != null) {
             state.putInt("queryStart", searchInput.getSelectionStart());
             state.putInt("queryEnd", searchInput.getSelectionEnd());
         }
+    }
+
+    /** The player's own dialogs need the controller, which may connect before or after the page is restored. */
+    private void reopenPlayerDialog() {
+        // After a restart the service reads the queue back from disk, so wait until it has its tracks.
+        if (reopenDialog == null || controller == null || controller.getCurrentMediaItem() == null) return;
+        String reopen = reopenDialog;
+        reopenDialog = null;
+        if ("queue".equals(reopen)) showQueue();
+        else showTrackDialog("lyrics".equals(reopen));
+    }
+
+    private String openPlayerDialog() {
+        return queueDialog != null ? "queue" : trackDialog != null ? (trackDialogLyrics ? "lyrics" : "track") : null;
     }
 
     @Override public Object onRetainNonConfigurationInstance() {
@@ -452,6 +476,12 @@ public final class MainActivity extends Activity {
             showSetup("");
         } else {
             navigate(target, true);
+            reopenDialog = state.getString("openDialog");
+            if ("settings".equals(reopenDialog)) {
+                reopenDialog = null;
+                showSettings();
+            }
+            reopenPlayerDialog();
             if (searchInput != null && target.section == Section.SEARCH) {
                 int start = state.getInt("queryStart", searchInput.length());
                 int end = state.getInt("queryEnd", start);
@@ -482,6 +512,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        dialogAtStop = null;
         started = true;
         reconnectAttempted = false;
         updateArtworkPolicy();
@@ -508,6 +539,7 @@ public final class MainActivity extends Activity {
         artwork.setVisible(false);
         updateArtworkPolicy();
         dismissFavoriteUndo();
+        dialogAtStop = openPlayerDialog();
         if (queueDialog != null) queueDialog.dismiss();
         if (trackDialog != null) trackDialog.dismiss();
         cancelTrackLookup();
@@ -675,6 +707,7 @@ public final class MainActivity extends Activity {
             pendingPlayback = null;
             if (action != null) action.run();
             updatePlayer();
+            reopenPlayerDialog();
         }, command -> main.post(command));
     }
 
@@ -2551,7 +2584,7 @@ public final class MainActivity extends Activity {
                 : "  ·  " + server.getAuthority());
         String saving = !dataUsage.enabled() ? "Desactivado"
                 : "Activado en redes medidas  ·  " + dataUsage.meteredQuality().kbps + " kb/s";
-        new AlertDialog.Builder(this).setTitle("Ajustes")
+        settingsDialog = new AlertDialog.Builder(this).setTitle("Ajustes")
                 .setItems(new CharSequence[] {settingItem("Servidor Navidrome", account),
                         settingItem("Ahorro de datos", saving)}, (dialog, option) -> {
                     if (option == 0) {
@@ -2562,6 +2595,10 @@ public final class MainActivity extends Activity {
                         showDataSavings();
                     }
                 }).setNegativeButton("Cerrar", null).show();
+        AlertDialog shown = settingsDialog;
+        shown.setOnDismissListener(dialog -> {
+            if (settingsDialog == shown) settingsDialog = null;
+        });
     }
 
     private CharSequence settingItem(String title, String state) {
@@ -3010,6 +3047,7 @@ public final class MainActivity extends Activity {
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(lyrics ? "Letra · " + title : title).setView(content)
                 .setNegativeButton("Cerrar", null).create();
         trackDialog = dialog;
+        trackDialogLyrics = lyrics;
         dialog.setOnDismissListener(window -> {
             if (trackDialog != dialog) return;
             trackDialog = null;
