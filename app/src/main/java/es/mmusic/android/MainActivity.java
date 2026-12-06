@@ -3139,7 +3139,7 @@ public final class MainActivity extends Activity {
         shuffleToggle = addPlaybackAction(controls, R.drawable.ic_shuffle, "Activar el modo aleatorio", () -> {
             if (controller != null) controller.setShuffleModeEnabled(!controller.getShuffleModeEnabled());
         });
-        repeatToggle = addPlaybackAction(controls, R.drawable.ic_repeat, "Repetir", this::showRepeatModes);
+        repeatToggle = addPlaybackAction(controls, R.drawable.ic_repeat, "Repetir", this::cycleRepeatMode);
         sleepTimerToggle = addPlaybackAction(controls, R.drawable.ic_timer, "Temporizador", this::showSleepTimer);
         for (ImageButton toggle : new ImageButton[] {shuffleToggle, repeatToggle, sleepTimerToggle}) {
             toggle.setImageTintList(PLAYBACK_MODE_TINT);
@@ -3462,17 +3462,21 @@ public final class MainActivity extends Activity {
         if (delay > 0) main.postDelayed(sleepTimerLabel, delay);
     }
 
-    private void showRepeatModes() {
+    /** One tap moves through off → this song → the whole queue → off, and says which mode is now on. */
+    private void cycleRepeatMode() {
         MediaController player = controller;
         if (player == null) return;
-        String[] options = {"Desactivado", "La canción actual", "Toda la cola"};
-        new AlertDialog.Builder(this).setTitle("Repetir")
-                .setSingleChoiceItems(options, player.getRepeatMode(), (dialog, mode) -> {
-                    if (controller == player) player.setRepeatMode(mode);
-                    dialog.dismiss();
-                })
-                .setNegativeButton("Cerrar", null)
-                .show();
+        int next = switch (player.getRepeatMode()) {
+            case Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ONE;
+            case Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_ALL;
+            default -> Player.REPEAT_MODE_OFF;
+        };
+        player.setRepeatMode(next);
+        repeatToggle.announceForAccessibility(switch (next) {
+            case Player.REPEAT_MODE_ONE -> "Repetir la canción actual";
+            case Player.REPEAT_MODE_ALL -> "Repetir toda la cola";
+            default -> "Repetición desactivada";
+        });
     }
 
     private void skipTrack(boolean forward) {
