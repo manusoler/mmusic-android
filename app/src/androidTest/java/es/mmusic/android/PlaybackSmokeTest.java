@@ -249,7 +249,8 @@ public final class PlaybackSmokeTest {
             long now = System.currentTimeMillis();
             LibraryPreviewStore.Ranking ranking = previews.loadRanking(account.identity, now);
             assertNotNull(ranking);
-            previews.saveRanking(account.identity, now - TimeUnit.MINUTES.toMillis(31), ranking.items());
+            previews.saveRanking(account.identity, now - TimeUnit.HOURS.toMillis(6) - TimeUnit.MINUTES.toMillis(1),
+                    ranking.items());
             try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
                 await(app, "catalog with an older saved ranking", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
                 app.onActivity(activity -> click(described(activity, "Más oídas")));
