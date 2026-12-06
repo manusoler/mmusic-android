@@ -6,7 +6,7 @@ import androidx.media3.session.SessionCommand;
 
 final class QueueCommand {
     static final SessionCommand INSERT = new SessionCommand("es.mmusic.android.INSERT_TRACK", Bundle.EMPTY);
-    static final SessionCommand MOVE_NEXT = new SessionCommand("es.mmusic.android.MOVE_TRACK_NEXT", Bundle.EMPTY);
+    static final SessionCommand MOVE = new SessionCommand("es.mmusic.android.MOVE_TRACK", Bundle.EMPTY);
 
     private QueueCommand() {}
 
@@ -24,9 +24,11 @@ final class QueueCommand {
         return args;
     }
 
-    static Bundle moveNext(int index, String trackUri) {
+    /** {@code where} is one of {@link QueueOrder#NEXT}, {@link QueueOrder#UP}, {@link QueueOrder#DOWN} or {@link QueueOrder#LAST}. */
+    static Bundle move(int index, String trackUri, int where) {
         Bundle args = new Bundle();
         args.putInt("index", index);
+        args.putInt("where", where);
         args.putString("track", trackUri);
         return args;
     }

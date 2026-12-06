@@ -177,7 +177,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                         }
                         return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                                 .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
-                                        .buildUpon().add(QueueCommand.INSERT).add(QueueCommand.MOVE_NEXT)
+                                        .buildUpon().add(QueueCommand.INSERT).add(QueueCommand.MOVE)
                                         .add(SET_SLEEP_TIMER).build())
                                 .build();
                     }
@@ -185,7 +185,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                     @Override public ListenableFuture<SessionResult> onCustomCommand(
                             MediaSession session, MediaSession.ControllerInfo controller, SessionCommand command,
                             Bundle args) {
-                        boolean move = QueueCommand.MOVE_NEXT.equals(command);
+                        boolean move = QueueCommand.MOVE.equals(command);
                         if (!move && !QueueCommand.INSERT.equals(command) && !SET_SLEEP_TIMER.equals(command)) {
                             return MediaSession.Callback.super.onCustomCommand(session, controller, command, args);
                         }
@@ -196,7 +196,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                             return Futures.immediateFuture(args.getBoolean(TIMER_END_OF_TRACK)
                                     ? setEndOfTrackTimer() : setSleepTimer(args.getInt(TIMER_MINUTES, -1)));
                         }
-                        if (move) return Futures.immediateFuture(moveTrackNext(args));
+                        if (move) return Futures.immediateFuture(moveTrack(args));
                         return Futures.transform(Futures.nonCancellationPropagating(queueRestored),
                                 ignored -> insertTrack(args), runnable -> handler.post(runnable));
                     }
@@ -298,26 +298,27 @@ public final class PlaybackService extends MediaSessionService implements Player
         return new SessionResult(SessionResult.RESULT_SUCCESS);
     }
 
-    private SessionResult moveTrackNext(Bundle args) {
+    private SessionResult moveTrack(Bundle args) {
         int track = args.getInt("index", C.INDEX_UNSET);
         int current = player.getCurrentMediaItemIndex();
-        if (track < 0 || track >= player.getMediaItemCount() || current < 0 || track == current) {
+        if (track < 0 || track >= player.getMediaItemCount() || current < 0) {
             return new SessionResult(SessionError.ERROR_BAD_VALUE);
         }
         Uri uri = player.getMediaItemAt(track).requestMetadata.mediaUri;
         if (uri == null || !uri.toString().equals(args.getString("track"))) {
             return new SessionResult(SessionError.ERROR_BAD_VALUE);
         }
+        // Up, down and «after the current one» follow the order the queue plays in, shuffled or not.
         boolean shuffle = player.getShuffleModeEnabled();
-        Timeline timeline = player.getCurrentTimeline();
-        if (timeline.getNextWindowIndex(current, Player.REPEAT_MODE_OFF, shuffle) != track) {
-            if (shuffle) {
-                int[] order = MusicTrack.shuffledIndices(timeline);
-                QueueOrder.moveAfter(order, track, current);
-                player.setShuffleOrder(new ShuffleOrder.DefaultShuffleOrder(order, System.nanoTime()));
-            } else {
-                player.moveMediaItem(track, track < current ? current : current + 1);
-            }
+        int[] order = shuffle ? MusicTrack.shuffledIndices(player.getCurrentTimeline()) : new int[player.getMediaItemCount()];
+        if (!shuffle) for (int index = 0; index < order.length; index++) order[index] = index;
+        int position = QueueOrder.target(order, track, current, args.getInt("where", -1));
+        if (position == -1) return new SessionResult(SessionError.ERROR_BAD_VALUE);
+        if (shuffle) {
+            QueueOrder.move(order, track, position);
+            player.setShuffleOrder(new ShuffleOrder.DefaultShuffleOrder(order, System.nanoTime()));
+        } else if (position != track) {
+            player.moveMediaItem(track, position);
         }
         return new SessionResult(SessionResult.RESULT_SUCCESS);
     }

@@ -3797,8 +3797,17 @@ public final class MainActivity extends Activity {
         int revision = adapter.orderRevision;
         Uri uri = item.requestMetadata.mediaUri;
         ArrayList<TrackAction> actions = new ArrayList<>();
-        if (uri != null && index != player.getCurrentMediaItemIndex()) {
-            actions.add(new TrackAction("Mover después de la canción actual", () -> moveQueuedTrackNext(player, index, uri)));
+        if (uri != null) {
+            int last = adapter.getCount() - 1;
+            if (index != player.getCurrentMediaItemIndex()) {
+                actions.add(new TrackAction("Mover después de la canción actual",
+                        () -> moveQueuedTrack(player, index, uri, QueueOrder.NEXT)));
+            }
+            if (row > 0) actions.add(new TrackAction("Subir", () -> moveQueuedTrack(player, index, uri, QueueOrder.UP)));
+            if (row < last) {
+                actions.add(new TrackAction("Bajar", () -> moveQueuedTrack(player, index, uri, QueueOrder.DOWN)));
+                actions.add(new TrackAction("Mover al final", () -> moveQueuedTrack(player, index, uri, QueueOrder.LAST)));
+            }
         }
         actions.add(new TrackAction("Quitar de la cola", () -> removeQueuedTrack(player, index, item)));
         if (uri != null && api.identity.equals(uri.getAuthority())) {
@@ -3822,14 +3831,22 @@ public final class MainActivity extends Activity {
         return true;
     }
 
-    private void moveQueuedTrackNext(MediaController player, int index, Uri uri) {
+    private void moveQueuedTrack(MediaController player, int index, Uri uri, int where) {
         ListenableFuture<SessionResult> result = player.sendCustomCommand(
-                QueueCommand.MOVE_NEXT, QueueCommand.moveNext(index, uri.toString()));
+                QueueCommand.MOVE, QueueCommand.move(index, uri.toString(), where));
         result.addListener(() -> {
             if (!started || isDestroyed() || controller != player) return;
             try {
                 if (result.get().resultCode == SessionResult.RESULT_SUCCESS) {
-                    toast("Colocada después de la canción actual");
+                    String done = switch (where) {
+                        case QueueOrder.NEXT -> "Colocada después de la canción actual";
+                        case QueueOrder.LAST -> "Movida al final de la cola";
+                        case QueueOrder.UP -> "Subida un puesto";
+                        default -> "Bajada un puesto";
+                    };
+                    // The row moves in plain sight; only the bigger jumps also get a toast.
+                    if (where == QueueOrder.NEXT || where == QueueOrder.LAST) toast(done);
+                    else if (queueDialog != null) queueDialog.getListView().announceForAccessibility(done);
                     return;
                 }
             } catch (Exception ignored) {

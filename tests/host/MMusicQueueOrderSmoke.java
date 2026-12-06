@@ -32,17 +32,35 @@ public final class MMusicQueueOrderSmoke {
     }
 
     private static void validateMove(int[] before, int track, int current) {
-        int[] actual = before.clone();
-        QueueOrder.moveAfter(actual, track, current);
-        List<Integer> expected = new ArrayList<>();
-        for (int item : before) expected.add(item);
-        if (track != current) {
+        for (int where = QueueOrder.NEXT; where <= QueueOrder.LAST; where++) {
+            List<Integer> expected = new ArrayList<>();
+            for (int item : before) expected.add(item);
+            int from = expected.indexOf(track);
+            int last = before.length - 1;
+            boolean valid = switch (where) {
+                case QueueOrder.NEXT -> track != current;
+                case QueueOrder.UP -> from > 0;
+                default -> from < last;
+            };
+            int position = QueueOrder.target(before, track, current, where);
+            if (!valid) {
+                if (position != -1) throw new AssertionError("Move should be refused: " + where);
+                continue;
+            }
             expected.remove(Integer.valueOf(track));
-            expected.add(expected.indexOf(current) + 1, track);
-        }
-        for (int i = 0; i < actual.length; i++) {
-            if (actual[i] != expected.get(i)) {
-                throw new AssertionError("Wrong order after move: " + Arrays.toString(actual));
+            switch (where) {
+                case QueueOrder.NEXT -> expected.add(expected.indexOf(current) + 1, track);
+                case QueueOrder.UP -> expected.add(from - 1, track);
+                case QueueOrder.DOWN -> expected.add(from + 1, track);
+                default -> expected.add(track);
+            }
+            if (position != expected.indexOf(track)) throw new AssertionError("Wrong target for move " + where);
+            int[] actual = before.clone();
+            QueueOrder.move(actual, track, position);
+            for (int i = 0; i < actual.length; i++) {
+                if (actual[i] != expected.get(i)) {
+                    throw new AssertionError("Wrong order after move: " + Arrays.toString(actual));
+                }
             }
         }
     }
