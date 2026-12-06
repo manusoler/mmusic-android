@@ -17,6 +17,19 @@ android {
         resourceConfigurations += ['es']
     }
 
+    signingConfigs {
+        // A stable key for the preview APK, given only through the environment (a CI secret or the shell), never
+        // written in the project. Without it the preview is signed with the debug key so that it still installs.
+        if (System.getenv('MMUSIC_KEYSTORE')) {
+            preview {
+                storeFile file(System.getenv('MMUSIC_KEYSTORE'))
+                storePassword System.getenv('MMUSIC_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('MMUSIC_KEY_ALIAS') ?: 'mmusic'
+                keyPassword System.getenv('MMUSIC_KEY_PASSWORD') ?: System.getenv('MMUSIC_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
     buildTypes {
         smoke {
             initWith debug
@@ -26,6 +39,14 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+        // Declared after release, because initWith copies it as it stands here.
+        // The APK to install and use day to day: optimized like release and not debuggable, so neither adb
+        // nor a memory dump can read the app's data and the server password.
+        preview {
+            initWith release
+            signingConfig signingConfigs.findByName('preview') ?: signingConfigs.debug
+            matchingFallbacks = ['release']
         }
     }
 

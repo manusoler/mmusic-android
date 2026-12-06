@@ -23,14 +23,16 @@ En **Ajustes → Ahorro de datos** puedes limitar las descargas en redes medidas
 Instala JDK 17 o 21 y el SDK de Android con la plataforma 35 y Build Tools 35.0.0. Abre el proyecto en Android Studio o indica dónde está el SDK mediante `ANDROID_HOME` o `sdk.dir` en `local.properties`.
 
 ```sh
-./gradlew :app:assembleDebug
+./gradlew :app:assemblePreview
 ```
 
-En Windows usa `gradlew.bat :app:assembleDebug`. La primera compilación descarga Gradle y las dependencias. La APK de prueba firmada queda en `app/build/outputs/apk/debug/app-debug.apk` y se puede instalar directamente o mediante `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+En Windows usa `gradlew.bat :app:assemblePreview`. La primera compilación descarga Gradle y las dependencias. La APK queda en `app/build/outputs/apk/preview/app-preview.apk` y se puede instalar directamente o mediante `adb install -r app/build/outputs/apk/preview/app-preview.apk`. Es la que conviene usar a diario: está optimizada como la de tipo `release` y no es depurable, así que ni `adb` ni un volcado de memoria pueden leer los datos de la app ni la contraseña del servidor.
 
-Si el proyecto está alojado en GitHub, el flujo manual **APK de prueba de MMusic** ejecuta las pruebas, compila, comprueba la firma y deja `MMusic-debug.apk` en la ejecución de Actions durante 14 días. Las APK generadas en ejecuciones distintas pueden llevar firmas de depuración distintas, por lo que Android puede rechazar instalarlas como actualización de la versión anterior.
+Sin más ajustes se firma con la clave de depuración del equipo. Para firmarla siempre con la misma clave, y que cada APK nueva se instale como actualización de la anterior, indica tu almacén de claves en las variables de entorno `MMUSIC_KEYSTORE` (ruta), `MMUSIC_KEYSTORE_PASSWORD`, `MMUSIC_KEY_ALIAS` (por defecto `mmusic`) y `MMUSIC_KEY_PASSWORD` (por defecto, la del almacén). La clave nunca se guarda en el proyecto.
 
-Para distribuir una versión optimizada, genera una APK de tipo `release` y fírmala con tu propia clave. Esta variante activa la reducción de código y recursos.
+`./gradlew :app:assembleDebug` genera una APK depurable solo para desarrollo, en `app/build/outputs/apk/debug/app-debug.apk`.
+
+Si el proyecto está alojado en GitHub, el flujo manual **APK de prueba de MMusic** ejecuta las pruebas, compila la variante `preview`, comprueba la firma y que no sea depurable, y deja `MMusic.apk` en la ejecución de Actions durante 14 días. Para que todas las APK lleven la misma firma, guarda como secretos del repositorio `MMUSIC_KEYSTORE_BASE64` (el almacén de claves en Base64), `MMUSIC_KEYSTORE_PASSWORD` y, si hace falta, `MMUSIC_KEY_ALIAS` y `MMUSIC_KEY_PASSWORD`. Sin esos secretos, cada ejecución puede firmar con una clave de depuración distinta y Android puede rechazar instalar la APK nueva como actualización de la anterior.
 
 ## Comprobaciones sin Android
 
