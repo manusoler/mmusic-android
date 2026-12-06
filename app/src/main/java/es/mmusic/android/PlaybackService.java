@@ -57,6 +57,8 @@ import java.util.function.Consumer;
 @OptIn(markerClass = UnstableApi.class)
 public final class PlaybackService extends MediaSessionService implements Player.Listener {
     static final SessionCommand SET_SLEEP_TIMER = new SessionCommand("es.mmusic.android.SET_SLEEP_TIMER", Bundle.EMPTY);
+    // Clears the player and deletes the server's local data, after any queue or history write still pending.
+    static final SessionCommand FORGET_SERVER = new SessionCommand("es.mmusic.android.FORGET_SERVER", Bundle.EMPTY);
     static final String TIMER_MINUTES = "timer_minutes";
     static final String TIMER_DEADLINE = "timer_deadline";
     // Pause when the current song ends, instead of after a number of minutes.
@@ -178,7 +180,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                         return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                                 .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                                         .buildUpon().add(QueueCommand.INSERT).add(QueueCommand.MOVE)
-                                        .add(SET_SLEEP_TIMER).build())
+                                        .add(SET_SLEEP_TIMER).add(FORGET_SERVER).build())
                                 .build();
                     }
 
@@ -186,7 +188,8 @@ public final class PlaybackService extends MediaSessionService implements Player
                             MediaSession session, MediaSession.ControllerInfo controller, SessionCommand command,
                             Bundle args) {
                         boolean move = QueueCommand.MOVE.equals(command);
-                        if (!move && !QueueCommand.INSERT.equals(command) && !SET_SLEEP_TIMER.equals(command)) {
+                        boolean forget = FORGET_SERVER.equals(command);
+                        if (!move && !forget && !QueueCommand.INSERT.equals(command) && !SET_SLEEP_TIMER.equals(command)) {
                             return MediaSession.Callback.super.onCustomCommand(session, controller, command, args);
                         }
                         if (!isOwnController(controller)) {
@@ -196,6 +199,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                             return Futures.immediateFuture(args.getBoolean(TIMER_END_OF_TRACK)
                                     ? setEndOfTrackTimer() : setSleepTimer(args.getInt(TIMER_MINUTES, -1)));
                         }
+                        if (forget) return forgetServer();
                         if (move) return Futures.immediateFuture(moveTrack(args));
                         return Futures.transform(Futures.nonCancellationPropagating(queueRestored),
                                 ignored -> insertTrack(args), runnable -> handler.post(runnable));
@@ -219,6 +223,30 @@ public final class PlaybackService extends MediaSessionService implements Player
         activeService = this;
         dataUsage.observeChanges(dataSettings);
         restoreQueue();
+    }
+
+    private ListenableFuture<SessionResult> forgetServer() {
+        restoreAllowed = false;
+        clearSleepTimer();
+        // The song playing now is neither scrobbled nor added to the history that is about to be deleted.
+        reported = true;
+        song = null;
+        songAccount = null;
+        player.stop();
+        player.clearMediaItems();
+        handler.removeCallbacks(persistPlaylist);
+        persistPlaylist();
+        SettableFuture<SessionResult> result = SettableFuture.create();
+        // Queue and history writes run on SNAPSHOTS in order, so none can bring a file back after this.
+        SNAPSHOTS.execute(() -> {
+            try {
+                LocalData.forget(this);
+                result.set(new SessionResult(SessionResult.RESULT_SUCCESS));
+            } catch (Exception e) {
+                result.set(new SessionResult(SessionError.ERROR_IO));
+            }
+        });
+        return result;
     }
 
     private SessionResult setSleepTimer(int minutes) {

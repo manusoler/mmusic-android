@@ -18,6 +18,8 @@ Cliente de Navidrome para Android 8.0 o posterior. Introduce la URL base del ser
 
 En **Ajustes → Ahorro de datos** puedes limitar las descargas en redes medidas. Elige un máximo de 96, 128 o 192 kb/s y consulta la estimación de consumo de audio por hora. La app muestra las portadas ya guardadas y puede reutilizar una portada grande como miniatura. El ajuste viene desactivado y, al activarlo, usa 128 kb/s por defecto. Si pasas a una red medida durante una pista que permite avanzar, MMusic vuelve a cargarla con el límite elegido desde el punto de escucha. Puede haber una pausa breve. El consumo efectivo depende de la transcodificación de Navidrome.
 
+En **Ajustes → Olvidar este servidor** se borran del móvil la contraseña, la cola, el historial, las búsquedas recientes y las portadas guardadas, y la app vuelve a la pantalla de conexión. En el servidor no se borra nada; el ajuste de ahorro de datos se conserva.
+
 ## Generar la APK
 
 Instala JDK 17 o 21 y el SDK de Android con la plataforma 35 y Build Tools 35.0.0. Abre el proyecto en Android Studio o indica dónde está el SDK mediante `ANDROID_HOME` o `sdk.dir` en `local.properties`.

@@ -59,6 +59,16 @@ final class ConnectionStore {
         }
     }
 
+    /** Removes the saved server, user and password, and the Keystore key that encrypted them. */
+    synchronized void forget() throws Exception {
+        cachedRevision = null;
+        cachedAccount = null;
+        if (!preferences.edit().clear().commit()) throw new java.io.IOException("No se pudo borrar la conexión.");
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        store.deleteEntry(KEY);
+    }
+
     private SecretKey key(boolean create) throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -2738,20 +2739,82 @@ public final class MainActivity extends Activity {
                 : "  ·  " + server.getAuthority());
         String saving = !dataUsage.enabled() ? "Desactivado"
                 : "Activado en redes medidas  ·  " + dataUsage.meteredQuality().kbps + " kb/s";
+        ArrayList<CharSequence> items = new ArrayList<>(List.of(settingItem("Servidor Navidrome", account),
+                settingItem("Ahorro de datos", saving)));
+        if (api != null) items.add(settingItem("Olvidar este servidor", "Borra la contraseña y los datos de este móvil"));
         settingsDialog = new AlertDialog.Builder(this).setTitle("Ajustes")
-                .setItems(new CharSequence[] {settingItem("Servidor Navidrome", account),
-                        settingItem("Ahorro de datos", saving)}, (dialog, option) -> {
+                .setItems(items.toArray(new CharSequence[0]), (dialog, option) -> {
                     if (option == 0) {
                         rememberScroll();
                         cancelLoad();
                         showSetup("");
-                    } else {
+                    } else if (option == 1) {
                         showDataSavings();
+                    } else {
+                        confirmForgetServer();
                     }
                 }).setNegativeButton("Cerrar", null).show();
         AlertDialog shown = settingsDialog;
         shown.setOnDismissListener(dialog -> {
             if (settingsDialog == shown) settingsDialog = null;
+        });
+    }
+
+    private void confirmForgetServer() {
+        Uri server = api == null ? null : Uri.parse(api.server);
+        String name = server == null || server.getAuthority() == null ? "este servidor" : server.getAuthority();
+        new AlertDialog.Builder(this).setTitle("¿Olvidar " + name + "?")
+                .setMessage("Se borrarán de este móvil la contraseña, la cola, el historial, las búsquedas recientes "
+                        + "y las portadas guardadas. En el servidor no se borra nada.")
+                .setPositiveButton("Olvidar", (dialog, which) -> forgetServer())
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void forgetServer() {
+        cancelLoad();
+        cancelTrackLookup();
+        cancelQueuePreparation();
+        pendingPlayback = null;
+        MediaController player = controller;
+        if (player != null && player.isSessionCommandAvailable(PlaybackService.FORGET_SERVER)) {
+            ListenableFuture<SessionResult> result = player.sendCustomCommand(PlaybackService.FORGET_SERVER, Bundle.EMPTY);
+            result.addListener(() -> {
+                boolean done;
+                try {
+                    done = result.get().resultCode == SessionResult.RESULT_SUCCESS;
+                } catch (Exception e) {
+                    done = false;
+                }
+                finishForgetServer(done);
+            }, command -> main.post(command));
+        } else {
+            finishForgetServer(true);
+        }
+    }
+
+    /** Deletes again from this side, after any of the activity's own writes, then starts afresh at the setup screen. */
+    private void finishForgetServer(boolean serviceDone) {
+        if (isDestroyed()) return;
+        changes.execute(() -> {
+            boolean done = serviceDone;
+            try {
+                LocalData.forget(this);
+            } catch (Exception e) {
+                done = false;
+            }
+            boolean forgotten = done;
+            main.post(() -> {
+                if (isDestroyed()) return;
+                if (!forgotten) {
+                    toast("No se pudieron borrar todos los datos. Inténtalo de nuevo.");
+                    return;
+                }
+                toast("Servidor olvidado");
+                startActivity(new Intent(this, MainActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                finish();
+            });
         });
     }
 
