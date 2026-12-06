@@ -34,6 +34,12 @@ Sin más ajustes se firma con la clave de depuración del equipo. Para firmarla 
 
 `./gradlew :app:assembleDebug` genera una APK depurable solo para desarrollo, en `app/build/outputs/apk/debug/app-debug.apk`.
 
+Gradle comprueba la suma SHA-256 de cada dependencia con `gradle/verification-metadata.xml` y se detiene si alguna no coincide. Al cambiar o actualizar dependencias, regenera ese archivo y revisa el cambio antes de confirmarlo:
+
+```sh
+./gradlew --write-verification-metadata sha256 help :app:assembleDebug :app:assembleRelease :app:assemblePreview :app:assembleSmoke :app:assembleSmokeAndroidTest
+```
+
 Si el proyecto está alojado en GitHub, el flujo manual **APK de prueba de MMusic** ejecuta las pruebas, compila la variante `preview`, comprueba la firma y que no sea depurable, y deja `MMusic.apk` en la ejecución de Actions durante 14 días. Para que todas las APK lleven la misma firma, guarda como secretos del repositorio `MMUSIC_KEYSTORE_BASE64` (el almacén de claves en Base64), `MMUSIC_KEYSTORE_PASSWORD` y, si hace falta, `MMUSIC_KEY_ALIAS` y `MMUSIC_KEY_PASSWORD`. Sin esos secretos, cada ejecución puede firmar con una clave de depuración distinta y Android puede rechazar instalar la APK nueva como actualización de la anterior.
 
 ## Comprobaciones sin Android
