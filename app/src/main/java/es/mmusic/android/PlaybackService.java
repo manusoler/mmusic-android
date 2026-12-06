@@ -17,6 +17,7 @@ import androidx.annotation.OptIn;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.util.UnstableApi;
@@ -86,6 +87,19 @@ public final class PlaybackService extends MediaSessionService implements Player
             scheduleMeteredCheck();
         }
     };
+    // After a network error, the first network that comes back retries the song once by itself.
+    // Only a network other than the one that failed counts, so a server that is down is not retried in a loop.
+    private final ConnectivityManager.NetworkCallback recoveredNetwork = new ConnectivityManager.NetworkCallback() {
+        @Override public void onAvailable(Network network) {
+            if (!network.equals(failedNetwork)) retryAfterNetworkError();
+        }
+
+        @Override public void onLost(Network network) {
+            if (network.equals(failedNetwork)) failedNetwork = null;
+        }
+    };
+    private boolean awaitingNetwork;
+    private Network failedNetwork;
     private final SettableFuture<Void> queueRestored = SettableFuture.create();
     private QueueStore queueStore;
     private ListeningHistory listeningHistory;
@@ -280,6 +294,27 @@ public final class PlaybackService extends MediaSessionService implements Player
         if (player.getPauseAtEndOfMediaItems()) extras.putBoolean(TIMER_END_OF_TRACK, true);
         else extras.remove(TIMER_END_OF_TRACK);
         session.setSessionExtras(extras);
+    }
+
+    @Override public void onPlayerErrorChanged(PlaybackException error) {
+        awaitNetwork(error != null && (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                || error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT));
+    }
+
+    private void awaitNetwork(boolean await) {
+        if (connectivity == null || await == awaitingNetwork) return;
+        if (await) {
+            failedNetwork = connectivity.getActiveNetwork();
+            connectivity.registerDefaultNetworkCallback(recoveredNetwork, handler);
+        }
+        else connectivity.unregisterNetworkCallback(recoveredNetwork);
+        awaitingNetwork = await;
+    }
+
+    private void retryAfterNetworkError() {
+        if (destroyed || !awaitingNetwork || player.getPlayerError() == null) return;
+        awaitNetwork(false);
+        player.prepare();
     }
 
     @Override public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
@@ -656,6 +691,7 @@ public final class PlaybackService extends MediaSessionService implements Player
         destroyed = true;
         dataUsage.stopObservingChanges(dataSettings);
         watchPlaybackNetwork(false);
+        awaitNetwork(false);
         restoreAllowed = false;
         if (activeService == this) activeService = null;
         queueRestored.cancel(false);
