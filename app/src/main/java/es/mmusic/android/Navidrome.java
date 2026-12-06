@@ -47,6 +47,7 @@ final class Navidrome {
     final String identity;
     private final String password;
     private final RequestCancellation cancellation;
+    private volatile boolean formPostRejected;
 
     enum Kind { ALBUM, ARTIST, SONG, PLAYLIST, GENRE }
 
@@ -158,7 +159,7 @@ final class Navidrome {
         int discNumber() { return Math.max(1, disc); }
     }
 
-    static final class ApiException extends IOException {
+    static class ApiException extends IOException {
         private static final long serialVersionUID = 1L;
 
         ApiException(String message) { super(message); }
@@ -419,7 +420,26 @@ final class Navidrome {
     }
 
     private Result request(String method, String section, boolean rankedOnly, String... pairs) throws IOException {
+        // The credentials go in a form body, so proxy and server access logs, which record the request line,
+        // never get a reusable salt and token. A server that refuses POST gets the classic GET from then on.
+        if (!formPostRejected) {
+            try {
+                return exchange(restPath(method), section, rankedOnly,
+                        parameters(true, pairs).toString().getBytes(StandardCharsets.UTF_8), true);
+            } catch (PostRejected rejected) {
+                formPostRejected = true;
+            }
+        }
         return exchange(endpoint(method, true, pairs), section, rankedOnly, null, true);
+    }
+
+    /** HTTP 405 to a form POST: the server only takes the API by GET. */
+    private static final class PostRejected extends ApiException {
+        private static final long serialVersionUID = 1L;
+
+        PostRejected() {
+            super("El servidor respondió con HTTP 405.");
+        }
     }
 
     private Result exchange(String address, String section, boolean rankedOnly, byte[] form,
@@ -441,6 +461,7 @@ final class Navidrome {
             int status = connection.getResponseCode();
             checkRequest();
             if (status < 200 || status >= 300) {
+                if (form != null && status == HttpURLConnection.HTTP_BAD_METHOD) throw new PostRejected();
                 if (status >= 300 && status < 400) {
                     throw new ApiException("El servidor redirige la petición. Usa su URL final.");
                 }

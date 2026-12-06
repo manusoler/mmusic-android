@@ -39,6 +39,9 @@ public final class MMusicCancellationSmoke {
                         return new ByteArrayInputStream(
                                 "<subsonic-response status='ok'/>".getBytes(StandardCharsets.UTF_8));
                     }
+                    @Override public java.io.ByteArrayOutputStream getOutputStream() {
+                        return new java.io.ByteArrayOutputStream();
+                    }
                     @Override public void connect() {}
                     @Override public boolean usingProxy() { return false; }
                     @Override public void disconnect() { if (slow) disconnected.countDown(); }

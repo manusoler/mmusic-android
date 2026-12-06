@@ -18,6 +18,8 @@ import java.util.Map;
 public final class MMusicApiSmoke {
     private static final List<Integer> OFFSETS = new ArrayList<>();
     private static volatile boolean ignoreOffset;
+    private static volatile boolean rejectPost;
+    private static int rejectedPosts;
     private static final List<String> METHODS = new ArrayList<>();
     private static final String SECRET = "señal & cifra";
     private static final String HEADER = "<subsonic-response xmlns='http://subsonic.org/restapi' status='ok'>";
@@ -27,14 +29,18 @@ public final class MMusicApiSmoke {
             @Override protected HttpURLConnection openConnection(URL url) {
                 return new HttpURLConnection(url) {
                     private final ByteArrayOutputStream postedForm = new ByteArrayOutputStream();
-                    @Override public int getResponseCode() { return 200; }
+                    @Override public int getResponseCode() {
+                        if (!rejectPost || !getRequestMethod().equals("POST")) return 200;
+                        rejectedPosts++;
+                        return HTTP_BAD_METHOD;
+                    }
                     @Override public void connect() {}
                     @Override public void disconnect() {}
                     @Override public boolean usingProxy() { return false; }
                     @Override public ByteArrayOutputStream getOutputStream() {
-                        require(getRequestMethod().equals("POST") && getDoOutput(), "playlist is posted");
+                        require(getRequestMethod().equals("POST") && getDoOutput(), "API call is posted");
                         require("application/x-www-form-urlencoded".equals(getRequestProperty("Content-Type")),
-                                "playlist uses form encoding");
+                                "API call uses form encoding");
                         return postedForm;
                     }
                     @Override public ByteArrayInputStream getInputStream() throws IOException {
@@ -172,6 +178,12 @@ public final class MMusicApiSmoke {
         }
         api.scrobble("song", 1234567);
         require(METHODS.containsAll(List.of("star", "unstar", "scrobble")), "writes use Navidrome endpoints");
+        rejectPost = true;
+        Navidrome getOnly = new Navidrome(api.server, api.user, SECRET);
+        getOnly.ping();
+        require(getOnly.artist("ar0").items.get(0).name.equals("Álbum") && rejectedPosts == 1,
+                "a server that refuses POST is asked once, then by GET");
+        rejectPost = false;
 
         expectXmlError("<subsonic-response status='failed'><error code='40'/></subsonic-response>", "contraseña");
         expectXmlError("<!DOCTYPE x [<!ENTITY file SYSTEM 'file:///etc/hostname'>]><subsonic-response status='ok'>&file;</subsonic-response>", "formato");
@@ -205,6 +217,8 @@ public final class MMusicApiSmoke {
         require(url.getPath().startsWith("/music/rest/"), "base URL prefix retained");
         String method = url.getPath().substring("/music/rest/".length()).replace(".view", "");
         METHODS.add(method);
+        require(rejectPost ? form == null : form != null && url.getQuery() == null,
+                "API calls carry the credentials in a POST body, never in the URL, unless the server refuses POST");
         Map<String, String> params = form == null ? query(url) : parameters(form);
         require(params.get("u").equals("Mix + User") && params.get("f").equals("xml"), "encoded user and response format");
         try {
@@ -274,13 +288,12 @@ public final class MMusicApiSmoke {
                     + "<playlist id='own' name='Edición' owner='mix + user'/></playlists>";
             case "createPlaylist" -> {
                 require(!params.containsKey("playlistId"), "create a new playlist");
-                if (form != null && "Solo confirmación".equals(params.get("name"))) yield "";
-                if (form == null) {
+                if ("Solo confirmación".equals(params.get("name"))) yield "";
+                boolean bulk = "Cola & sábado".equals(params.get("name"));
+                if (!bulk) {
                     require(params.get("name").equals("Selección & verano") && params.get("songId").equals("s+3"),
                             "create a playlist with the selected song");
                 } else {
-                    require(url.getQuery() == null && params.get("name").equals("Cola & sábado"),
-                            "bulk creation sends the name and authentication in the body");
                     List<String> postedIds = new ArrayList<>();
                     for (String field : form.split("&")) {
                         if (field.startsWith("songId=")) {
@@ -290,7 +303,7 @@ public final class MMusicApiSmoke {
                     require(postedIds.equals(List.of("s+3", "a/b+ c", "s+3", "última")),
                             "bulk creation preserves order and repeated track IDs");
                 }
-                yield form == null ? "<playlist id='created'/>" : "<playlist id='created' name='Cola &amp; sábado'>"
+                yield !bulk ? "<playlist id='created'/>" : "<playlist id='created' name='Cola &amp; sábado'>"
                         + "<entry id='s+3'/><entry id='a/b+ c'/><entry id='s+3'/><entry id='última'/></playlist>";
             }
             case "updatePlaylist" -> {
