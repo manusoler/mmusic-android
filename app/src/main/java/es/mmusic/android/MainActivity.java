@@ -253,7 +253,8 @@ public final class MainActivity extends Activity {
     private AlbumArtwork.CoverView playerCover;
     private TextView playerTitle, playerSubtitle, elapsed, time;
     private ImageButton shuffleToggle, repeatToggle, playToggle, playerPrevious, playerNext;
-    private TextView sleepTimerToggle;
+    private ImageButton sleepTimerToggle;
+    private TextView sleepTimerRemaining;
     private long displayedTimerMinutes;
     private LinearLayout seekPanel;
     private SeekBar seek;
@@ -274,7 +275,7 @@ public final class MainActivity extends Activity {
     };
     private AlertDialog queueDialog, queueTrackDialog;
     private boolean savingQueuePlaylist;
-    private TextView queueSaveButton;
+    private ImageButton queueSaveButton;
     private LinearLayout queueUndo;
     private final Runnable hideQueueUndo = () -> {
         // Once shown, the bar keeps its room so the queue does not move under a finger.
@@ -1174,7 +1175,7 @@ public final class MainActivity extends Activity {
             heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
             albums.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-            albums.addView(albumLayoutButton(), new LinearLayout.LayoutParams(-2, -2));
+            albums.addView(albumLayoutButton(), new LinearLayout.LayoutParams(dp(48), dp(48)));
             LinearLayout.LayoutParams separated = new LinearLayout.LayoutParams(-1, -2);
             separated.topMargin = dp(10);
             rootBody.addView(albums, separated);
@@ -1195,28 +1196,34 @@ public final class MainActivity extends Activity {
         boolean albumTracks = destination.section == Section.ALBUM;
         List<Navidrome.Item> visibleItems = filterable || albumTracks ? playable : listed;
         TextView playButton = null;
-        TextView shuffleButton = null;
+        View shuffleButton = null;
         if (!playable.isEmpty() && (destination.section == Section.ALBUM
                 || destination.section == Section.FAVORITES || destination.section == Section.RANK
                 || destination.section == Section.PLAYLIST || destination.section == Section.HISTORY
                 || destination.section == Section.SIMILAR)) {
             LinearLayout actions = line();
             actions.setPadding(0, dp(12), 0, dp(8));
-            playButton = button("Reproducir", true, () -> play(filterable ? rows.items : playable, 0, false));
-            actions.addView(playButton, new LinearLayout.LayoutParams(0, -1, 1));
-            LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, -1, 1);
-            second.leftMargin = dp(8);
-            shuffleButton = button("Aleatorio", false, () -> play(filterable ? rows.items : playable, 0, true));
+            playButton = iconTextButton(R.drawable.ic_play, "Reproducir", true,
+                    () -> play(filterable ? rows.items : playable, 0, false));
+            actions.addView(playButton, new LinearLayout.LayoutParams(-2, dp(48)));
+            LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(dp(48), dp(48));
+            second.leftMargin = dp(10);
+            shuffleButton = roundIconButton(R.drawable.ic_shuffle, "Aleatorio",
+                    () -> play(filterable ? rows.items : playable, 0, true));
             actions.addView(shuffleButton, second);
             // The short side pane of a landscape screen would push the actions below its edge, so lead with them.
             if (listArea != rootBody && detailAt >= 0) rootBody.addView(actions, detailAt);
             else rootBody.addView(actions);
         }
         if (destination.section == Section.DISCOVERY && !playable.isEmpty()) {
-            TextView play = button("Reproducir selección", true, () -> play(playable, 0, false));
-            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(48));
-            placement.topMargin = dp(8);
-            rootBody.addView(play, placement);
+            LinearLayout actions = line();
+            actions.setPadding(0, dp(12), 0, dp(8));
+            actions.addView(iconTextButton(R.drawable.ic_play, "Reproducir", true, () -> play(playable, 0, false)),
+                    new LinearLayout.LayoutParams(-2, dp(48)));
+            LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(dp(48), dp(48));
+            second.leftMargin = dp(10);
+            actions.addView(roundIconButton(R.drawable.ic_shuffle, "Aleatorio", () -> play(playable, 0, true)), second);
+            rootBody.addView(actions);
         }
         if (visibleItems.isEmpty() && !data.more) {
             if (destination.section == Section.SEARCH && destination.id.isEmpty() && showRecentSearches()) {
@@ -1313,7 +1320,7 @@ public final class MainActivity extends Activity {
     }
 
     private void addTrackFilter(List<Navidrome.Item> tracks, AbsListView results, Rows adapter,
-                                TextView playButton, TextView shuffleButton) {
+                                TextView playButton, View shuffleButton) {
         EditText query = input("Filtrar canciones", InputType.TYPE_CLASS_TEXT, trackFilterQuery);
         query.setFilters(new InputFilter[] {new InputFilter.LengthFilter(160)});
         query.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
@@ -1569,7 +1576,7 @@ public final class MainActivity extends Activity {
             brandLabel.getLocationInWindow(bar);
             named = heading[1] + pageHeading.getHeight() / 2 < bar[1] + brandLabel.getHeight();
         }
-        CharSequence text = named ? brandName : "MMusic";
+        CharSequence text = named ? brandName : "";
         if (!TextUtils.equals(brandLabel.getText(), text)) brandLabel.setText(text);
     }
 
@@ -1672,8 +1679,13 @@ public final class MainActivity extends Activity {
         params.leftMargin = showCover ? dp(14) : 0;
         String subtitle = playlist ? item.owner : item.artist;
         if (item.kind == Navidrome.Kind.ALBUM && !item.artistId.isEmpty() && !subtitle.isEmpty()) {
-            TextView artistLink = button(subtitle + "  ›", false,
-                    () -> openDetail(Section.ARTIST, item.artistId, subtitle));
+            // A plain link, not a button inside the header: the artist's name in the accent colour.
+            TextView artistLink = label(subtitle, 17, ACCENT);
+            artistLink.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            artistLink.setOnClickListener(v -> openDetail(Section.ARTIST, item.artistId, subtitle));
+            artistLink.setBackground(touch(Color.TRANSPARENT, 8));
+            artistLink.setFocusable(true);
+            artistLink.setAccessibilityDelegate(BUTTON_ACCESSIBILITY);
             artistLink.setContentDescription("Ver artista " + subtitle);
             artistLink.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             artistLink.setMaxLines(2);
@@ -1701,9 +1713,10 @@ public final class MainActivity extends Activity {
         }
         rootBody.addView(metadata);
         if (item.kind == Navidrome.Kind.ARTIST) {
-            TextView suggestions = button(Section.SIMILAR.label, false, () -> openSimilarSongs(item.id, item.name));
-            suggestions.setMinHeight(dp(48));
-            rootBody.addView(suggestions, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout related = line();
+            related.addView(chip(Section.SIMILAR.label, false, () -> openSimilarSongs(item.id, item.name)),
+                    new LinearLayout.LayoutParams(-2, -2));
+            rootBody.addView(related);
         }
     }
 
@@ -2148,20 +2161,17 @@ public final class MainActivity extends Activity {
                 || destination.section == Section.PLAYLIST_PICKER);
         if (nested) {
             header.addView(iconButton(R.drawable.ic_back, "Volver", this::onBackPressed), new LinearLayout.LayoutParams(dp(48), dp(48)));
-        } else {
-            ImageView logo = new ImageView(this);
-            logo.setImageResource(R.drawable.ic_music);
-            header.addView(logo, new LinearLayout.LayoutParams(dp(30), dp(30)));
         }
-        TextView brand = label("MMusic", 17, TEXT);
+        // The bar stays quiet: the page's own title shows here only once its large heading scrolls away.
+        TextView brand = label("", 17, TEXT);
         brand.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         brand.setSingleLine(true);
         brand.setEllipsize(TextUtils.TruncateAt.END);
         brandLabel = brand;
-        brand.setPadding(dp(9), 0, 0, 0);
+        brand.setPadding(nested ? dp(9) : 0, 0, 0, 0);
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
         if (destination.section != Section.SEARCH) {
-            header.addView(button("Buscar", false, () -> {
+            header.addView(iconButton(R.drawable.ic_search, "Buscar", () -> {
                 history.push(destination);
                 navigate(new Destination(Section.SEARCH, "", "Buscar"), true);
                 EditText query = searchInput;
@@ -2169,7 +2179,7 @@ public final class MainActivity extends Activity {
                     if (query.isAttachedToWindow()) getSystemService(InputMethodManager.class)
                             .showSoftInput(query, InputMethodManager.SHOW_IMPLICIT);
                 });
-            }), new LinearLayout.LayoutParams(-2, dp(48)));
+            }), new LinearLayout.LayoutParams(dp(48), dp(48)));
         }
         header.addView(iconButton(R.drawable.ic_settings, "Ajustes", this::showSettings),
                 new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -2214,12 +2224,11 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 28) rootBody.setAccessibilityPaneTitle(title);
         searchHeading = destination.section == Section.SEARCH ? heading : null;
         pageHeading = heading;
-        brandName = nested ? title : null;
+        brandName = title;
         if (searchHeading != null && keyboardShown) searchHeading.setVisibility(View.GONE);
         if (destination.section == Section.ALBUMS || destination.section == Section.DISCOVERY
                 || destination.section == Section.SIMILAR) {
             LinearLayout libraryHeading = line();
-            LinearLayout libraryActions = null;
             libraryHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
             if (destination.section == Section.SIMILAR) {
                 libraryHeading.addView(iconButton(R.drawable.ic_refresh, "Actualizar canciones relacionadas",
@@ -2228,18 +2237,8 @@ public final class MainActivity extends Activity {
                         }), new LinearLayout.LayoutParams(dp(48), dp(48)));
             } else {
                 boolean discovery = destination.section == Section.DISCOVERY;
-                TextView other = button(discovery ? "Otra selección" : "Canciones al azar", false,
-                        discovery ? this::refreshCurrentPage : this::openDiscovery);
-                if (config.fontScale >= 1.3f) {
-                    // Large text would squeeze the title below the size of its own button, so the button gets a row.
-                    LinearLayout below = line();
-                    // The same 8 dp gap as the other stacked rows of buttons.
-                    below.setPadding(0, 0, 0, dp(8));
-                    below.addView(other, new LinearLayout.LayoutParams(-2, -2));
-                    libraryActions = below;
-                } else {
-                    libraryHeading.addView(other, new LinearLayout.LayoutParams(-2, dp(48)));
-                }
+                libraryHeading.addView(iconButton(R.drawable.ic_dice, discovery ? "Otra selección" : "Canciones al azar",
+                        discovery ? this::refreshCurrentPage : this::openDiscovery), new LinearLayout.LayoutParams(dp(48), dp(48)));
                 // The same refresh control as the other lists, instead of only inside the order dialog.
                 if (!discovery) {
                     libraryHeading.addView(iconButton(R.drawable.ic_refresh, "Actualizar álbumes", () -> {
@@ -2248,7 +2247,6 @@ public final class MainActivity extends Activity {
                 }
             }
             rootBody.addView(libraryHeading);
-            if (libraryActions != null) rootBody.addView(libraryActions);
         } else if (destination.section == Section.PLAYLISTS || refreshableTrackList(destination.section)) {
             LinearLayout listHeading = line();
             listHeading.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
@@ -2346,73 +2344,79 @@ public final class MainActivity extends Activity {
     private void addHistoryControls() {
         LinearLayout filters = line();
         boolean recent = destination.section == Section.HISTORY;
-        TextView ranking = button("Más oídas", false, () -> {
+        filters.addView(chip("Ranking", !recent, () -> {
             if (recent) select(Section.RANK);
-        });
-        ranking.setSelected(!recent);
-        // Grow with the text (large fonts wrap the longer label) instead of clipping it, as the Favoritas tabs do.
-        ranking.setMinHeight(dp(48));
-        filters.setBaselineAligned(false);
-        filters.addView(ranking, new LinearLayout.LayoutParams(0, -1, 1));
-        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, -1, 1);
-        placement.leftMargin = dp(6);
-        TextView history = button("Recientes en este móvil", false, () -> {
+        }), new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-2, -2);
+        placement.leftMargin = dp(8);
+        TextView history = chip("Recientes", recent, () -> {
             if (!recent) select(Section.HISTORY);
             else refreshCurrentPage();
         });
-        history.setSelected(recent);
-        history.setMinHeight(dp(48));
+        // The short label still says where the history comes from.
+        history.setContentDescription("Recientes en este móvil");
         filters.addView(history, placement);
-        rootBody.addView(filters);
+        rootBody.addView(chipScroll(filters));
     }
 
     private void addFavoriteTabs() {
         LinearLayout filters = line();
         for (FavoriteTab tab : FavoriteTab.values()) {
             boolean selected = tab == favoriteTab;
-            TextView control = button(tab.label, false, () -> {
+            TextView control = chip(tab.label, selected, () -> {
                 if (tab == favoriteTab) return;
                 rememberScroll();
                 favoriteTab = tab;
                 trackFilterQuery = "";
                 showPage(page);
             });
-            control.setSelected(selected);
-            control.setPadding(dp(3), 0, dp(3), 0);
-            control.setMinHeight(dp(48));
-            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, -2, 1);
-            if (filters.getChildCount() != 0) placement.leftMargin = dp(4);
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-2, -2);
+            if (filters.getChildCount() != 0) placement.leftMargin = dp(8);
             filters.addView(control, placement);
         }
-        rootBody.addView(filters);
+        rootBody.addView(chipScroll(filters));
     }
 
     private void addLibraryControls() {
         LinearLayout filters = line();
         Navidrome.AlbumOrder selected = Navidrome.AlbumOrder.read(destination.id);
-        TextView order = button(selected.label + "  ▾", false, () -> showAlbumOrders(selected));
+        TextView order = flatMenu(R.drawable.ic_sort, selected.label, () -> showAlbumOrders(selected));
         order.setContentDescription("Orden de álbumes. " + selected.label);
-        order.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        order.setSingleLine(true);
-        order.setEllipsize(TextUtils.TruncateAt.END);
-        filters.addView(order, new LinearLayout.LayoutParams(0, -1, 1));
+        filters.addView(order, new LinearLayout.LayoutParams(0, dp(48), 1));
 
-        if (page != null && !page.items.isEmpty()) {
-            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-2, -2);
-            placement.leftMargin = dp(8);
-            filters.addView(albumLayoutButton(), placement);
-        }
+        if (page != null && !page.items.isEmpty()) filters.addView(albumLayoutButton(), new LinearLayout.LayoutParams(dp(48), dp(48)));
         rootBody.addView(filters);
     }
 
-    private TextView albumLayoutButton() {
-        // «Lista» alone would read as a playlist, which is what the word means everywhere else in the app.
-        TextView layout = button(gridAlbums ? "Vista de lista" : "Vista de cuadrícula", false, this::changeAlbumLayout);
-        layout.setContentDescription(gridAlbums ? "Ver álbumes en lista" : "Ver álbumes en cuadrícula");
-        // With large text the label takes two lines instead of squeezing its neighbour to a few letters.
-        layout.setMaxWidth(Math.round(getResources().getDisplayMetrics().widthPixels * 0.4f));
-        layout.setMaxLines(2);
-        return layout;
+    private ImageButton albumLayoutButton() {
+        // The icon shows the view it switches to; «lista» alone would read as a playlist.
+        return iconButton(gridAlbums ? R.drawable.ic_view_list : R.drawable.ic_view_grid,
+                gridAlbums ? "Ver álbumes en lista" : "Ver álbumes en cuadrícula", this::changeAlbumLayout);
+    }
+
+    /** A borderless choice that opens a menu: icon, current value and a chevron («⇅ Por título ⌄»). */
+    private TextView flatMenu(int icon, String value, Runnable click) {
+        TextView view = label(value, 14, TEXT);
+        view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        view.setSingleLine(true);
+        view.setEllipsize(TextUtils.TruncateAt.END);
+        view.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        view.setPadding(dp(4), 0, dp(4), 0);
+        view.setMinHeight(dp(48));
+        int size = dp(20);
+        android.graphics.drawable.Drawable start = getDrawable(icon).mutate();
+        start.setBounds(0, 0, size, size);
+        start.setTint(MUTED);
+        android.graphics.drawable.Drawable end = getDrawable(R.drawable.ic_chevron_down).mutate();
+        end.setBounds(0, 0, dp(18), dp(18));
+        end.setTint(MUTED);
+        view.setCompoundDrawablesRelative(start, null, end, null);
+        view.setCompoundDrawablePadding(dp(8));
+        view.setBackground(touch(Color.TRANSPARENT, 10));
+        view.setOnClickListener(v -> click.run());
+        view.setFocusable(true);
+        view.setAccessibilityDelegate(BUTTON_ACCESSIBILITY);
+        return view;
     }
 
     private void showAlbumOrders(Navidrome.AlbumOrder selected) {
@@ -2542,18 +2546,15 @@ public final class MainActivity extends Activity {
         rootBody.addView(clearableField(query, clear, 52));
 
         searchFilters = line();
-        searchFilters.setTag(UNIFORM_WORDS);
-        searchFilters.setPadding(0, dp(7), 0, dp(3));
+        searchFilters.setPadding(0, dp(4), 0, 0);
         for (SearchFilter filter : SearchFilter.values()) {
-            TextView choice = button(filter.label, false,
+            TextView choice = chip(filter.label, false,
                     () -> requestSearch(query.getText().toString(), filter, true));
-            choice.setTextSize(13);
-            choice.setPadding(dp(2), 0, dp(2), 0);
-            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, -1, 1);
-            if (searchFilters.getChildCount() != 0) placement.leftMargin = dp(4);
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-2, -2);
+            if (searchFilters.getChildCount() != 0) placement.leftMargin = dp(8);
             searchFilters.addView(choice, placement);
         }
-        rootBody.addView(searchFilters);
+        rootBody.addView(chipScroll(searchFilters));
         updateSearchFilters();
         query.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
@@ -2575,19 +2576,19 @@ public final class MainActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView clear = button("Borrar", false, () -> {
+        heading.addView(iconButton(R.drawable.ic_delete, "Borrar búsquedas recientes", () -> {
             recentSearches.clear(api.identity);
             showPage(page);
-        });
-        clear.setContentDescription("Borrar búsquedas recientes");
-        heading.addView(clear, new LinearLayout.LayoutParams(-2, dp(48)));
+        }), new LinearLayout.LayoutParams(dp(48), dp(48)));
         rootBody.addView(heading);
 
         EditText query = searchInput;
         ScrollView scroll = new ScrollView(this);
         LinearLayout terms = column();
         for (String term : recent) {
-            TextView choice = button(term, false, () -> {
+            // A plain row with a clock, like a list item, rather than a stack of filled buttons.
+            TextView choice = label(term, 16, TEXT);
+            choice.setOnClickListener(v -> {
                 query.setText(term);
                 query.setSelection(query.length());
                 submitSearch(query);
@@ -2595,9 +2596,16 @@ public final class MainActivity extends Activity {
             choice.setSingleLine(true);
             choice.setEllipsize(TextUtils.TruncateAt.END);
             choice.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-1, dp(48));
-            placement.topMargin = dp(6);
-            terms.addView(choice, placement);
+            Drawable clock = getDrawable(R.drawable.ic_history).mutate();
+            clock.setBounds(0, 0, dp(20), dp(20));
+            clock.setTint(MUTED);
+            choice.setCompoundDrawablesRelative(clock, null, null, null);
+            choice.setCompoundDrawablePadding(dp(16));
+            choice.setBackground(touch(Color.TRANSPARENT, 10));
+            choice.setPaddingRelative(dp(6), 0, dp(6), 0);
+            choice.setFocusable(true);
+            choice.setAccessibilityDelegate(BUTTON_ACCESSIBILITY);
+            terms.addView(choice, new LinearLayout.LayoutParams(-1, dp(52)));
         }
         scroll.addView(terms);
         rootBody.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -3062,29 +3070,22 @@ public final class MainActivity extends Activity {
         time = label("", 13, MUTED);
         time.setGravity(Gravity.END);
         times.addView(elapsed, new LinearLayout.LayoutParams(0, -2, 1));
+        // While a sleep timer runs, its remaining minutes sit between the two times.
+        sleepTimerRemaining = label("", 13, ACCENT);
+        sleepTimerRemaining.setVisibility(View.GONE);
+        times.addView(sleepTimerRemaining, new LinearLayout.LayoutParams(-2, -2));
         times.addView(time, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout.LayoutParams timesPlacement = new LinearLayout.LayoutParams(-1, -2);
         timesPlacement.topMargin = -dp(10);
         seekPanel.addView(times, timesPlacement);
         displayedTimerMinutes = 0;
-        sleepTimerToggle = button("Temporizador", false, this::showSleepTimer);
-        sleepTimerToggle.setMinHeight(dp(48));
-        sleepTimerToggle.setMaxLines(2);
-        sleepTimerToggle.setPadding(dp(12), 0, dp(14), 0);
-        sleepTimerToggle.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_timer, 0, 0, 0);
-        sleepTimerToggle.setCompoundDrawablePadding(dp(8));
-        sleepTimerToggle.setCompoundDrawableTintList(sleepTimerToggle.getTextColors());
-        LinearLayout.LayoutParams timerPlacement = new LinearLayout.LayoutParams(-2, -2);
-        timerPlacement.topMargin = dp(6);
-        timerPlacement.gravity = Gravity.START;
-        seekPanel.addView(sleepTimerToggle, timerPlacement);
-
         LinearLayout controls = line();
         shuffleToggle = addPlaybackAction(controls, R.drawable.ic_shuffle, "Activar el modo aleatorio", () -> {
             if (controller != null) controller.setShuffleModeEnabled(!controller.getShuffleModeEnabled());
         });
         repeatToggle = addPlaybackAction(controls, R.drawable.ic_repeat, "Repetir", this::showRepeatModes);
-        for (ImageButton toggle : new ImageButton[] {shuffleToggle, repeatToggle}) {
+        sleepTimerToggle = addPlaybackAction(controls, R.drawable.ic_timer, "Temporizador", this::showSleepTimer);
+        for (ImageButton toggle : new ImageButton[] {shuffleToggle, repeatToggle, sleepTimerToggle}) {
             toggle.setImageTintList(PLAYBACK_MODE_TINT);
             // An active mode also gets a filled pill, so it does not rely on the icon colour alone.
             GradientDrawable pill = new GradientDrawable();
@@ -3381,8 +3382,12 @@ public final class MainActivity extends Activity {
         long minutes = SleepTimer.remainingMinutes(deadline, now);
         if (minutes != displayedTimerMinutes) {
             displayedTimerMinutes = minutes;
-            sleepTimerToggle.setText(minutes == 0 ? "Temporizador" : "Temporizador · " + minutes + " min");
+            updateIcon(sleepTimerToggle, R.drawable.ic_timer,
+                    minutes == 0 ? "Temporizador" : "Temporizador · " + minutes + " min");
             sleepTimerToggle.setSelected(minutes != 0);
+            sleepTimerRemaining.setText(minutes == 0 ? "" : minutes + " min");
+            sleepTimerRemaining.setVisibility(minutes == 0 ? View.GONE : View.VISIBLE);
+            sleepTimerRemaining.setContentDescription(minutes == 0 ? null : "El temporizador pausará en " + minutes + " min");
         }
         long delay = SleepTimer.untilMinuteChanges(deadline, now);
         if (delay > 0) main.postDelayed(sleepTimerLabel, delay);
@@ -3548,34 +3553,19 @@ public final class MainActivity extends Activity {
         if (player == null || player.getMediaItemCount() == 0 || queueDialog != null) return;
         QueueRows adapter = new QueueRows(player);
         queueRows = adapter;
-        // Three dialog buttons do not fit in Spanish and get stacked and clipped, so keep them in the header.
-        LinearLayout header = adapter.header();
-        LinearLayout actions = line();
-        TextView current = button("Ir a la actual", false, () -> {});
-        queueSaveButton = button("Guardar lista", false, () -> showSaveQueuePlaylist(player));
-        if (getResources().getConfiguration().screenHeightDp < 480) {
-            // On a short (landscape) screen a separate row of actions leaves the list one or two tracks,
-            // so the actions go beside the title.
-            LinearLayout title = header;
-            title.setPadding(0, 0, 0, 0);
-            header = column();
-            header.setPaddingRelative(dp(24), dp(12), dp(24), dp(6));
-            LinearLayout top = line();
-            top.setGravity(Gravity.CENTER_VERTICAL);
-            top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-            top.addView(current, new LinearLayout.LayoutParams(-2, -2));
-            LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(-2, -2);
-            second.leftMargin = dp(8);
-            top.addView(queueSaveButton, second);
-            header.addView(top, new LinearLayout.LayoutParams(-1, -2));
-        } else {
-            actions.setPadding(0, dp(12), 0, 0);
-            actions.addView(current, new LinearLayout.LayoutParams(0, -1, 1));
-            LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, -1, 1);
-            second.leftMargin = dp(8);
-            actions.addView(queueSaveButton, second);
-            header.addView(actions, new LinearLayout.LayoutParams(-1, -2));
-        }
+        // The two actions are icons beside the title, so the list keeps the room on every screen.
+        LinearLayout title = adapter.header();
+        title.setPaddingRelative(0, 0, 0, 0);
+        LinearLayout header = column();
+        header.setPaddingRelative(dp(24), dp(14), dp(12), dp(8));
+        LinearLayout top = line();
+        top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        ImageButton current = iconButton(R.drawable.ic_current, "Ir a la canción actual", () -> {});
+        top.addView(current, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        queueSaveButton = iconButton(R.drawable.ic_playlist_add, "Guardar la cola como lista",
+                () -> showSaveQueuePlaylist(player));
+        top.addView(queueSaveButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        header.addView(top, new LinearLayout.LayoutParams(-1, -2));
         // A removed track can be put back for a few seconds, in case the tap was a mistake.
         queueUndo = line();
         queueUndo.setVisibility(View.GONE);
@@ -3711,8 +3701,8 @@ public final class MainActivity extends Activity {
     private void setQueueSaveEnabled(boolean enabled) {
         if (queueSaveButton != null) {
             queueSaveButton.setEnabled(enabled);
-            queueSaveButton.setAlpha(enabled ? 1f : .45f);
-            queueSaveButton.setText(enabled ? "Guardar lista" : "Guardando…");
+            updateIcon(queueSaveButton, R.drawable.ic_playlist_add,
+                    enabled ? "Guardar la cola como lista" : "Guardando la cola como lista…");
         }
     }
 
@@ -4103,10 +4093,9 @@ public final class MainActivity extends Activity {
             setGravity(Gravity.CENTER_VERTICAL);
             setMinimumHeight(dp(64));
             setPadding(0, dp(4), 0, dp(4));
-            tag = oneLine("", 18, ACCENT);
+            tag = oneLine("", 16, MUTED);
             tag.setGravity(Gravity.CENTER);
-            tag.setBackground(round(SURFACE, 10));
-            addView(tag, new LayoutParams(dp(48), dp(48)));
+            addView(tag, new LayoutParams(dp(40), dp(48)));
             cover = artwork.new CoverView(MainActivity.this, ACCENT);
             cover.setBackground(round(SURFACE, 10));
             cover.setVisibility(View.GONE);
@@ -4152,7 +4141,8 @@ public final class MainActivity extends Activity {
             tag.setVisibility(hasCover ? View.GONE : indexedArtist && group.isEmpty() ? View.INVISIBLE : View.VISIBLE);
             boolean playing = song && !data.id.isEmpty() && data.id.equals(playingSongId);
             title.setTextColor(playing ? ACCENT : TEXT);
-            tag.setTextColor(playing ? BACKGROUND : ACCENT);
+            // Numbers and icons sit bare in the margin; only the playing song lights up.
+            tag.setTextColor(playing ? ACCENT : MUTED);
             // A song shows its track number in an album and its place in the ranking; otherwise an icon.
             String number = !song ? "" : destination.section == Section.ALBUM && data.track > 0 ? String.valueOf(data.track)
                     : destination.section == Section.RANK ? String.valueOf(place) : "";
@@ -4162,11 +4152,10 @@ public final class MainActivity extends Activity {
                     : song && number.isEmpty() || data.kind == Navidrome.Kind.GENRE ? R.drawable.ic_note : 0;
             if (icon != 0) {
                 Drawable symbol = getDrawable(icon).mutate();
-                symbol.setTint(playing ? BACKGROUND : ACCENT);
-                tag.setBackground(new LayerDrawable(new Drawable[] {round(playing ? ACCENT : SURFACE, 10),
-                        new InsetDrawable(symbol, dp(13))}));
+                symbol.setTint(playing ? ACCENT : MUTED);
+                tag.setBackground(new InsetDrawable(symbol, dp(9), dp(13), dp(9), dp(13)));
             } else {
-                tag.setBackground(round(playing ? ACCENT : SURFACE, 10));
+                tag.setBackground(null);
             }
             // Search over every type mixes artists, albums and songs, so each row names its type.
             boolean mixed = destination.section == Section.SEARCH && destination.filter() == SearchFilter.ALL;
@@ -4205,6 +4194,8 @@ public final class MainActivity extends Activity {
             } else {
                 boolean artist = data.kind == Navidrome.Kind.ARTIST;
                 tag.setText(icon != 0 ? "" : artist ? group : "◉");
+                // The index letter heads its group of artists, so it keeps the accent.
+                if (artist) tag.setTextColor(ACCENT);
                 String description = switch (data.kind) {
                     case ARTIST -> data.count == 1 ? "1 álbum" : data.count + " álbumes";
                     case PLAYLIST -> songCount(data.count) + (data.owner.isEmpty() ? "" : "  ·  " + data.owner);
@@ -4319,8 +4310,49 @@ public final class MainActivity extends Activity {
         return view;
     }
 
-    // Tags a row of sibling choices whose labels keepWordsWhole shrinks to one shared size.
-    private static final Object UNIFORM_WORDS = new Object();
+    /** A light choice among siblings (Canciones · Álbumes · Artistas): an outline, filled only when selected. */
+    private TextView chip(String text, boolean selected, Runnable click) {
+        TextView view = label(text, 14, TEXT);
+        view.setTextColor(new ColorStateList(BUTTON_STATES, new int[] {DIMMED, ACCENT, TEXT}));
+        view.setGravity(Gravity.CENTER);
+        view.setSingleLine(true);
+        // The outline is 36 dp tall, but the touch target keeps 48 dp.
+        view.setMinHeight(dp(48));
+        GradientDrawable fill = new GradientDrawable();
+        fill.setCornerRadius(dp(18));
+        fill.setColor(new ColorStateList(BUTTON_STATES, new int[] {Color.TRANSPARENT, SELECTED_FILL, Color.TRANSPARENT}));
+        fill.setStroke(dp(1), new ColorStateList(BUTTON_STATES, new int[] {DIMMED, ACCENT, DIMMED}));
+        RippleDrawable ripple = new RippleDrawable(ColorStateList.valueOf(0x35B6D7C6), fill, round(Color.WHITE, 18));
+        view.setBackground(new android.graphics.drawable.InsetDrawable(ripple, 0, dp(6), 0, dp(6)));
+        // After the background, which would otherwise replace the padding with its insets.
+        view.setPadding(dp(14), 0, dp(14), 0);
+        view.setSelected(selected);
+        view.setOnClickListener(v -> click.run());
+        view.setFocusable(true);
+        view.setAccessibilityDelegate(BUTTON_ACCESSIBILITY);
+        return view;
+    }
+
+    // Large text can make a row of chips wider than the screen; it scrolls sideways instead of clipping.
+    private View chipScroll(LinearLayout chips) {
+        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(chips);
+        return scroll;
+    }
+
+    /** A button whose icon says what it does and whose short label confirms it («▶ Reproducir»). */
+    private TextView iconTextButton(int icon, String text, boolean primary, Runnable click) {
+        TextView view = button(text, primary, click);
+        android.graphics.drawable.Drawable symbol = getDrawable(icon).mutate();
+        int size = dp(20);
+        symbol.setBounds(0, 0, size, size);
+        symbol.setTintList(new ColorStateList(BUTTON_STATES, new int[] {DIMMED, ACCENT, primary ? BACKGROUND : TEXT}));
+        view.setCompoundDrawablesRelative(symbol, null, null, null);
+        view.setCompoundDrawablePadding(dp(8));
+        view.setPadding(dp(16), 0, dp(18), 0);
+        return view;
+    }
 
     // Large fonts can make a single word wider than its button; shrink it instead of breaking it mid-word.
     private void keepWordsWhole(TextView view) {
@@ -4332,17 +4364,8 @@ public final class MainActivity extends Activity {
             if (params == null || params.width == android.view.ViewGroup.LayoutParams.WRAP_CONTENT && !weighted) return;
             int available = view.getWidth() - view.getTotalPaddingLeft() - view.getTotalPaddingRight();
             if (available <= 0) return;
-            float size = wholeWordSize(view, available, preferred);
-            // Sibling choices (search filters) share one size, so a long label does not look like a lesser option.
-            if (view.getParent() instanceof ViewGroup row && row.getTag() == UNIFORM_WORDS) {
-                for (int i = 0; i < row.getChildCount(); i++) {
-                    if (!(row.getChildAt(i) instanceof TextView sibling) || sibling == view) continue;
-                    int room = sibling.getWidth() - sibling.getTotalPaddingLeft() - sibling.getTotalPaddingRight();
-                    if (room > 0) size = Math.min(size, wholeWordSize(sibling, room, preferred));
-                }
-            }
-            float chosen = size;
-            if (Math.abs(view.getTextSize() - size) >= 1) view.post(() -> view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, chosen));
+            float chosen = wholeWordSize(view, available, preferred);
+            if (Math.abs(view.getTextSize() - chosen) >= 1) view.post(() -> view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, chosen));
         });
     }
 
@@ -4365,6 +4388,13 @@ public final class MainActivity extends Activity {
         view.setOnClickListener(v -> click.run());
         view.setFocusable(true);
         updateIcon(view, resource, description);
+        return view;
+    }
+
+    /** An icon action that sits beside a primary button and needs to read as a button too. */
+    private ImageButton roundIconButton(int resource, String description, Runnable click) {
+        ImageButton view = iconButton(resource, description, click);
+        view.setBackground(touch(SURFACE, 24));
         return view;
     }
 

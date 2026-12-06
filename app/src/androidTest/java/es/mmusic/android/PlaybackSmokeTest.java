@@ -61,12 +61,12 @@ public final class PlaybackSmokeTest {
 
             try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
                 await(app, "album in the catalog", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
-                app.onActivity(activity -> click(text(activity, "Buscar")));
+                app.onActivity(activity -> click(described(activity, "Buscar")));
                 await(app, "search field", activity -> searchField(activity) != null);
                 app.onActivity(activity -> searchField(activity).setText("p"));
                 app.onActivity(MainActivity::onBackPressed);
                 await(app, "back to the catalog", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
-                app.onActivity(activity -> click(text(activity, "Buscar")));
+                app.onActivity(activity -> click(described(activity, "Buscar")));
                 await(app, "blank search with no saved partial query", activity ->
                         text(activity, "Busca un artista, un álbum o una canción.") != null);
                 app.onActivity(activity -> {
@@ -77,13 +77,13 @@ public final class PlaybackSmokeTest {
                 await(app, "search result", activity -> searchField(activity) != null
                         && text(activity, SmokeNavidrome.ALBUM) != null);
                 app.onActivity(MainActivity::onBackPressed);
-                app.onActivity(activity -> click(text(activity, "Buscar")));
+                app.onActivity(activity -> click(described(activity, "Buscar")));
                 await(app, "recent search shortcut", activity -> text(activity, "Búsquedas recientes") != null);
                 app.onActivity(activity -> click(text(activity, SmokeNavidrome.SEARCH_TERM)));
                 await(app, "cached search result", activity -> text(activity, SmokeNavidrome.ALBUM) != null);
                 assertEquals(1, server.searchRequests());
                 app.onActivity(MainActivity::onBackPressed);
-                app.onActivity(activity -> click(text(activity, "Buscar")));
+                app.onActivity(activity -> click(described(activity, "Buscar")));
                 await(app, "clear search history action", activity -> described(activity, "Borrar búsquedas recientes") != null);
                 app.onActivity(activity -> click(described(activity, "Borrar búsquedas recientes")));
                 await(app, "search history cleared", activity -> text(activity, "Busca un artista, un álbum o una canción.") != null);
@@ -124,7 +124,7 @@ public final class PlaybackSmokeTest {
                     verifyMeteredTransition(app, player, context, server);
 
                     app.onActivity(activity -> {
-                        click(text(activity, "Aleatorio"));
+                        click(described(activity, "Aleatorio"));
                         click(described(activity, "Cancelar la preparación de la cola"));
                     });
                     InstrumentationRegistry.getInstrumentation().waitForIdleSync();
@@ -147,7 +147,7 @@ public final class PlaybackSmokeTest {
                             view.isShown() && view.isClickable()
                                     && TextUtils.equals(view.getContentDescription(), "Favoritas"))));
                     await(app, "favorites in the catalog", activity -> text(activity, SmokeNavidrome.FAVORITE) != null);
-                    app.onActivity(activity -> click(text(activity, "Aleatorio")));
+                    app.onActivity(activity -> click(described(activity, "Aleatorio")));
                     await(app, "shuffled favorites playback", activity ->
                             player.getShuffleModeEnabled() && player.getMediaItemCount() == 2
                                     && (playing(player, SmokeNavidrome.FAVORITE_ID)
@@ -170,16 +170,16 @@ public final class PlaybackSmokeTest {
                         player.pause();
                     });
                     await(app, "paused playback and the timer control", activity ->
-                            !player.isPlaying() && text(activity, "Temporizador") != null);
+                            !player.isPlaying() && described(activity, "Temporizador") != null);
                     app.onActivity(activity -> {
                         Bundle timer = new Bundle();
                         timer.putInt(PlaybackService.TIMER_MINUTES, 15);
                         player.sendCustomCommand(PlaybackService.SET_SLEEP_TIMER, timer);
                     });
-                    await(app, "active timer while paused", activity -> text(activity, "Temporizador · 15 min") != null);
-                    app.onActivity(activity -> click(text(activity, "Temporizador · 15 min")));
+                    await(app, "active timer while paused", activity -> described(activity, "Temporizador · 15 min") != null);
+                    app.onActivity(activity -> click(described(activity, "Temporizador · 15 min")));
                     interactWithDialog("Desactivar", AccessibilityNodeInfo.ACTION_CLICK, null);
-                    await(app, "disabled timer", activity -> text(activity, "Temporizador") != null);
+                    await(app, "disabled timer", activity -> described(activity, "Temporizador") != null);
                     app.onActivity(activity -> click(described(activity, "Cola de reproducción")));
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         await(app, "first shuffled row", activity -> dialogText("Canción 1 de 2  ·  Aleatorio") != null);
@@ -201,7 +201,7 @@ public final class PlaybackSmokeTest {
                         app.onActivity(PlaybackSmokeTest::expandPlayer);
                         app.onActivity(activity -> click(described(activity, "Cola de reproducción")));
                     }
-                    interactWithDialog("Guardar lista", AccessibilityNodeInfo.ACTION_CLICK, null);
+                    interactWithDialog("Guardar la cola como lista", AccessibilityNodeInfo.ACTION_CLICK, null);
                     Bundle playlistName = new Bundle();
                     playlistName.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Cola de prueba");
                     interactWithDialog("Nombre de la lista", AccessibilityNodeInfo.ACTION_SET_TEXT, playlistName);
@@ -380,7 +380,8 @@ public final class PlaybackSmokeTest {
 
     private static boolean performDialogAction(AccessibilityNodeInfo node, String label, int action, Bundle args) {
         boolean matches = action == AccessibilityNodeInfo.ACTION_SET_TEXT ? node.isEditable()
-                : label.equalsIgnoreCase(String.valueOf(node.getText()));
+                : label.equalsIgnoreCase(String.valueOf(node.getText()))
+                        || label.equalsIgnoreCase(String.valueOf(node.getContentDescription()));
         if (matches && node.isVisibleToUser() && node.performAction(action, args)) return true;
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);
