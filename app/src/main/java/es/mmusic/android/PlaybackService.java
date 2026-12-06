@@ -131,9 +131,11 @@ public final class PlaybackService extends MediaSessionService implements Player
                 .setConnectTimeoutMs(8_000)
                 .setReadTimeoutMs(12_000);
         DataSource.Factory sources = () -> new ResolvingDataSource(http.createDataSource(), new StreamResolver());
+        // Fill one to two minutes ahead and then let the radio sleep: fewer wake-ups on mobile data and room to
+        // ride out a change of network. 16 MB holds two minutes up to about 1 Mb/s, enough for lossless streams.
         DefaultLoadControl buffers = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 30_000, 1_000, 2_500)
-                .setTargetBufferBytes(4 * 1024 * 1024)
+                .setBufferDurationsMs(60_000, 120_000, 1_000, 2_500)
+                .setTargetBufferBytes(16 * 1024 * 1024)
                 .build();
         AudioAttributes audio = new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build();
