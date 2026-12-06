@@ -111,7 +111,8 @@ public final class MainActivity extends Activity {
         }
     };
     private static final long CACHE_MS = 5 * 60_000L;
-    private static final long RANK_CACHE_MS = 30 * 60_000L;
+    // The ranking walks the whole library, and plays change slowly: refresh it now and then, or by hand.
+    private static final long RANK_CACHE_MS = 6 * 60 * 60_000L;
     private static final int PREFETCH_ITEMS = 8;
     private static final int SEARCH_DELAY_MS = 350;
     private static final int SEARCH_PAGE = 30;
@@ -826,8 +827,13 @@ public final class MainActivity extends Activity {
     }
 
     private boolean trackListExpired(Page loaded) {
-        long ttl = destination.section == Section.RANK ? RANK_CACHE_MS : CACHE_MS;
-        return SystemClock.elapsedRealtime() - loaded.loadedAt >= ttl;
+        if (destination.section == Section.RANK) return rankExpired(loaded.loadedAt);
+        return SystemClock.elapsedRealtime() - loaded.loadedAt >= CACHE_MS;
+    }
+
+    /** While saving data on a metered network, a ranking already at hand is only refreshed by hand. */
+    private boolean rankExpired(long loadedAt) {
+        return SystemClock.elapsedRealtime() - loadedAt >= RANK_CACHE_MS && !dataUsage.shouldSave();
     }
 
     private void refreshTrackList() {
@@ -921,7 +927,7 @@ public final class MainActivity extends Activity {
                 if (readRankPreview) {
                     Page savedRank = readSavedRanking(account.identity);
                     if (savedRank != null) {
-                        if (SystemClock.elapsedRealtime() - savedRank.loadedAt < RANK_CACHE_MS) {
+                        if (!rankExpired(savedRank.loadedAt)) {
                             main.post(() -> completeCatalogLoad(target, generation, false, account.identity, savedRank));
                             return;
                         }
