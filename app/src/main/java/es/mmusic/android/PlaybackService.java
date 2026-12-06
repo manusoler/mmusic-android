@@ -59,6 +59,8 @@ public final class PlaybackService extends MediaSessionService implements Player
     static final SessionCommand SET_SLEEP_TIMER = new SessionCommand("es.mmusic.android.SET_SLEEP_TIMER", Bundle.EMPTY);
     static final String TIMER_MINUTES = "timer_minutes";
     static final String TIMER_DEADLINE = "timer_deadline";
+    // Pause when the current song ends, instead of after a number of minutes.
+    static final String TIMER_END_OF_TRACK = "timer_end_of_track";
     private static final long CHECKPOINT_MS = 60_000;
     private static final ExecutorService SNAPSHOTS = new ThreadPoolExecutor(
             0, 1, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
@@ -191,7 +193,8 @@ public final class PlaybackService extends MediaSessionService implements Player
                             return Futures.immediateFuture(new SessionResult(SessionError.ERROR_PERMISSION_DENIED));
                         }
                         if (SET_SLEEP_TIMER.equals(command)) {
-                            return Futures.immediateFuture(setSleepTimer(args.getInt(TIMER_MINUTES, -1)));
+                            return Futures.immediateFuture(args.getBoolean(TIMER_END_OF_TRACK)
+                                    ? setEndOfTrackTimer() : setSleepTimer(args.getInt(TIMER_MINUTES, -1)));
                         }
                         if (move) return Futures.immediateFuture(moveTrackNext(args));
                         return Futures.transform(Futures.nonCancellationPropagating(queueRestored),
@@ -224,8 +227,19 @@ public final class PlaybackService extends MediaSessionService implements Player
             return new SessionResult(SessionError.ERROR_BAD_VALUE);
         }
         sleepTimer.set(minutes, SystemClock.elapsedRealtime());
+        // A timer in minutes replaces one at the end of the song, and «Desactivar» (0) clears both.
+        player.setPauseAtEndOfMediaItems(false);
         publishSleepTimer();
         checkSleepTimer();
+        return new SessionResult(SessionResult.RESULT_SUCCESS);
+    }
+
+    private SessionResult setEndOfTrackTimer() {
+        if (player.getCurrentMediaItem() == null) return new SessionResult(SessionError.ERROR_BAD_VALUE);
+        sleepTimer.set(0, SystemClock.elapsedRealtime());
+        handler.removeCallbacks(sleepTimerCheck);
+        player.setPauseAtEndOfMediaItems(true);
+        publishSleepTimer();
         return new SessionResult(SessionResult.RESULT_SUCCESS);
     }
 
@@ -233,7 +247,17 @@ public final class PlaybackService extends MediaSessionService implements Player
         Bundle extras = new Bundle(session.getSessionExtras());
         if (sleepTimer.deadline() == 0) extras.remove(TIMER_DEADLINE);
         else extras.putLong(TIMER_DEADLINE, sleepTimer.deadline());
+        if (player.getPauseAtEndOfMediaItems()) extras.putBoolean(TIMER_END_OF_TRACK, true);
+        else extras.remove(TIMER_END_OF_TRACK);
         session.setSessionExtras(extras);
+    }
+
+    @Override public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+        // The song ended and the player paused for the timer: it has done its job, so the next song plays normally.
+        if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && player.getPauseAtEndOfMediaItems()) {
+            player.setPauseAtEndOfMediaItems(false);
+            publishSleepTimer();
+        }
     }
 
     private void checkSleepTimer() {
@@ -248,7 +272,7 @@ public final class PlaybackService extends MediaSessionService implements Player
     }
 
     private void clearSleepTimer() {
-        if (sleepTimer.deadline() != 0) setSleepTimer(0);
+        if (sleepTimer.deadline() != 0 || player.getPauseAtEndOfMediaItems()) setSleepTimer(0);
     }
 
     private SessionResult insertTrack(Bundle args) {

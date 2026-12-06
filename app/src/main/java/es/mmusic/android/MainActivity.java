@@ -1168,7 +1168,7 @@ public final class MainActivity extends Activity {
             rootBody.addView(label(destination.label, 16, MUTED));
         }
         int detailAt = data.parent == null ? -1 : rootBody.getChildCount();
-        if (data.parent != null) addDetail(data.parent);
+        if (data.parent != null) addDetail(data.parent, data.items);
         if (destination.section == Section.ARTIST && !data.items.isEmpty()) {
             LinearLayout albums = line();
             TextView heading = label("Álbumes", 18, TEXT);
@@ -1663,7 +1663,7 @@ public final class MainActivity extends Activity {
         moreButton.setVisibility(page.more && (nearListEnd || pageLoadFailed || loading) ? View.VISIBLE : View.GONE);
     }
 
-    private void addDetail(Navidrome.Item item) {
+    private void addDetail(Navidrome.Item item, List<Navidrome.Item> children) {
         LinearLayout metadata = line();
         metadata.setPadding(0, dp(8), 0, dp(8));
         boolean playlist = item.kind == Navidrome.Kind.PLAYLIST;
@@ -1712,6 +1712,19 @@ public final class MainActivity extends Activity {
             metadata.addView(detailFavorite, new LinearLayout.LayoutParams(dp(48), dp(48)));
         }
         rootBody.addView(metadata);
+        List<Navidrome.Item> albums = item.kind == Navidrome.Kind.ARTIST
+                ? itemsOfKind(children, Navidrome.Kind.ALBUM) : Collections.emptyList();
+        if (!albums.isEmpty()) {
+            // The whole artist at once, in the order of the albums below, or shuffled.
+            LinearLayout actions = line();
+            actions.setPadding(0, dp(4), 0, dp(4));
+            actions.addView(iconTextButton(R.drawable.ic_play, "Reproducir", true, () -> playArtist(albums, false)),
+                    new LinearLayout.LayoutParams(-2, dp(48)));
+            LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(dp(48), dp(48));
+            second.leftMargin = dp(10);
+            actions.addView(roundIconButton(R.drawable.ic_shuffle, "Aleatorio", () -> playArtist(albums, true)), second);
+            rootBody.addView(actions);
+        }
         if (item.kind == Navidrome.Kind.ARTIST) {
             LinearLayout related = line();
             related.addView(chip(Section.SIMILAR.label, false, () -> openSimilarSongs(item.id, item.name)),
@@ -2105,6 +2118,49 @@ public final class MainActivity extends Activity {
                 queuePreparation = null;
                 startPreparedQueue(account, items, index, random);
                 for (Runnable edit : queuedEdits) runPlaybackAction(edit);
+                queuedEdits.clear();
+                updatePlayer();
+            });
+        });
+        if (controller == null) connectPlayer();
+        updatePlayer();
+    }
+
+    /** Queues every song of an artist's albums; fetching them can take a while, so it can be cancelled. */
+    private void playArtist(List<Navidrome.Item> albums, boolean random) {
+        if (albums.isEmpty()) return;
+        cancelQueuePreparation();
+        pendingPlayback = null;
+        Navidrome account = api;
+        int generation = queueGeneration;
+        queuePreparation = playlistPreparation.submit(() -> {
+            ArrayList<Navidrome.Item> tracks = new ArrayList<>();
+            try {
+                for (Navidrome.Item album : albums) {
+                    if (Thread.currentThread().isInterrupted()) return;
+                    tracks.addAll(songs(account.album(album.id).items));
+                }
+            } catch (IOException e) {
+                String problem = connectionError(e);
+                main.post(() -> {
+                    if (generation != queueGeneration || account != api) return;
+                    queuePreparation = null;
+                    updatePlayer();
+                    toast(problem);
+                });
+                return;
+            }
+            List<MediaItem> items = makeQueue(account, tracks);
+            if (items == null) return;
+            main.post(() -> {
+                if (generation != queueGeneration || !started || account != api) return;
+                queuePreparation = null;
+                if (items.isEmpty()) {
+                    toast("Este artista no tiene canciones.");
+                } else {
+                    startPreparedQueue(account, items, 0, random);
+                    for (Runnable edit : queuedEdits) runPlaybackAction(edit);
+                }
                 queuedEdits.clear();
                 updatePlayer();
             });
@@ -3340,13 +3396,16 @@ public final class MainActivity extends Activity {
         MediaController player = controller;
         if (player == null) return;
         long remaining = SleepTimer.remainingMinutes(sleepTimerDeadline(), SystemClock.elapsedRealtime());
-        int[] durations = {15, 30, 45, 60, 90};
-        String[] options = {"15 minutos", "30 minutos", "45 minutos", "1 hora", "1 hora y media"};
+        boolean endOfTrack = sleepAtEndOfTrack();
+        // -1 stands for «at the end of this song»; the rest are minutes.
+        int[] durations = {-1, 15, 30, 45, 60, 90};
+        String[] options = {"Al terminar esta canción", "15 minutos", "30 minutos", "45 minutos", "1 hora", "1 hora y media"};
         AlertDialog.Builder dialog = new AlertDialog.Builder(this)
-                .setTitle(remaining == 0 ? "Temporizador" : "Temporizador · " + remaining + " min")
+                .setTitle(endOfTrack ? "Temporizador · al terminar la canción"
+                        : remaining == 0 ? "Temporizador" : "Temporizador · " + remaining + " min")
                 .setItems(options, (window, selected) -> requestSleepTimer(player, durations[selected]))
                 .setNegativeButton("Cerrar", null);
-        if (remaining > 0) {
+        if (remaining > 0 || endOfTrack) {
             dialog.setNeutralButton("Desactivar", (window, which) -> requestSleepTimer(player, 0));
         }
         dialog.show();
@@ -3355,7 +3414,8 @@ public final class MainActivity extends Activity {
     private void requestSleepTimer(MediaController player, int minutes) {
         if (controller != player) return;
         Bundle args = new Bundle();
-        args.putInt(PlaybackService.TIMER_MINUTES, minutes);
+        if (minutes < 0) args.putBoolean(PlaybackService.TIMER_END_OF_TRACK, true);
+        else args.putInt(PlaybackService.TIMER_MINUTES, minutes);
         ListenableFuture<SessionResult> result = player.sendCustomCommand(PlaybackService.SET_SLEEP_TIMER, args);
         result.addListener(() -> {
             if (!started || controller != player) return;
@@ -3366,6 +3426,10 @@ public final class MainActivity extends Activity {
             }
             toast("No se pudo cambiar el temporizador.");
         }, command -> main.post(command));
+    }
+
+    private boolean sleepAtEndOfTrack() {
+        return controller != null && controller.getSessionExtras().getBoolean(PlaybackService.TIMER_END_OF_TRACK);
     }
 
     private long sleepTimerDeadline() {
@@ -3380,14 +3444,19 @@ public final class MainActivity extends Activity {
         long deadline = sleepTimerDeadline();
         long now = SystemClock.elapsedRealtime();
         long minutes = SleepTimer.remainingMinutes(deadline, now);
-        if (minutes != displayedTimerMinutes) {
-            displayedTimerMinutes = minutes;
-            updateIcon(sleepTimerToggle, R.drawable.ic_timer,
-                    minutes == 0 ? "Temporizador" : "Temporizador · " + minutes + " min");
-            sleepTimerToggle.setSelected(minutes != 0);
-            sleepTimerRemaining.setText(minutes == 0 ? "" : minutes + " min");
-            sleepTimerRemaining.setVisibility(minutes == 0 ? View.GONE : View.VISIBLE);
-            sleepTimerRemaining.setContentDescription(minutes == 0 ? null : "El temporizador pausará en " + minutes + " min");
+        boolean endOfTrack = sleepAtEndOfTrack();
+        // -1 marks the timer at the end of the song, so switching to or from it also redraws.
+        long shown = endOfTrack ? -1 : minutes;
+        if (shown != displayedTimerMinutes) {
+            displayedTimerMinutes = shown;
+            String remaining = endOfTrack ? "Al final de la canción" : minutes == 0 ? "" : minutes + " min";
+            updateIcon(sleepTimerToggle, R.drawable.ic_timer, endOfTrack ? "Temporizador · al terminar la canción"
+                    : minutes == 0 ? "Temporizador" : "Temporizador · " + minutes + " min");
+            sleepTimerToggle.setSelected(shown != 0);
+            sleepTimerRemaining.setText(remaining);
+            sleepTimerRemaining.setVisibility(remaining.isEmpty() ? View.GONE : View.VISIBLE);
+            sleepTimerRemaining.setContentDescription(endOfTrack ? "Se pausará al terminar la canción"
+                    : minutes == 0 ? null : "El temporizador pausará en " + minutes + " min");
         }
         long delay = SleepTimer.untilMinuteChanges(deadline, now);
         if (delay > 0) main.postDelayed(sleepTimerLabel, delay);
