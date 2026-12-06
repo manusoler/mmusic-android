@@ -214,6 +214,9 @@ public final class MainActivity extends Activity {
     private DataUsage dataUsage;
     private ConnectivityManager network;
     private boolean observingNetwork;
+    // Ajustes or Android's Data Saver changed: covers follow at once.
+    private final SharedPreferences.OnSharedPreferenceChangeListener dataSettings =
+            (preferences, key) -> updateArtworkPolicy();
     private final ConnectivityManager.NetworkCallback networkCallback = new ConnectivityManager.NetworkCallback() {
         @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
             if (started) artwork.setNetworkAllowed(!dataUsage.shouldSave());
@@ -517,6 +520,7 @@ public final class MainActivity extends Activity {
         dialogAtStop = null;
         started = true;
         reconnectAttempted = false;
+        dataUsage.observeChanges(dataSettings);
         updateArtworkPolicy();
         artwork.setVisible(true);
         restorePlayerIfNeeded();
@@ -538,6 +542,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         started = false;
+        dataUsage.stopObservingChanges(dataSettings);
         artwork.setVisible(false);
         updateArtworkPolicy();
         dismissFavoriteUndo();
@@ -564,7 +569,7 @@ public final class MainActivity extends Activity {
     }
 
     private void updateArtworkPolicy() {
-        boolean observe = started && dataUsage.enabled() && network != null;
+        boolean observe = started && dataUsage.active() && network != null;
         if (observe && !observingNetwork) {
             network.registerDefaultNetworkCallback(networkCallback, main);
             observingNetwork = true;
@@ -2737,8 +2742,9 @@ public final class MainActivity extends Activity {
         Uri server = api == null ? null : Uri.parse(api.server);
         String account = api == null ? "" : api.user + (server == null || server.getAuthority() == null ? ""
                 : "  ·  " + server.getAuthority());
-        String saving = !dataUsage.enabled() ? "Desactivado"
-                : "Activado en redes medidas  ·  " + dataUsage.meteredQuality().kbps + " kb/s";
+        String saving = dataUsage.enabled() ? "Activado en redes medidas  ·  " + dataUsage.meteredQuality().kbps + " kb/s"
+                : dataUsage.systemSaver() ? "Por el Ahorro de datos de Android  ·  " + dataUsage.meteredQuality().kbps + " kb/s"
+                : "Desactivado";
         ArrayList<CharSequence> items = new ArrayList<>(List.of(settingItem("Servidor Navidrome", account),
                 settingItem("Ahorro de datos", saving)));
         if (api != null) items.add(settingItem("Olvidar este servidor", "Borra la contraseña y los datos de este móvil"));
@@ -2856,14 +2862,21 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 28) qualityTitle.setAccessibilityHeading(true);
         quality.addView(qualityTitle);
         quality.addView(rates);
-        quality.setVisibility(saver.isChecked() ? View.VISIBLE : View.GONE);
+        boolean system = dataUsage.systemSaver();
+        quality.setVisibility(saver.isChecked() || system ? View.VISIBLE : View.GONE);
+        if (system) {
+            TextView note = label("El Ahorro de datos de Android está activado, así que en redes medidas MMusic ahorra "
+                    + "aunque este interruptor esté apagado.", 14, ACCENT);
+            note.setPadding(0, dp(4), 0, 0);
+            content.addView(note);
+        }
         content.addView(quality);
         content.addView(label("En redes medidas, como los datos móviles, se usan las portadas ya guardadas y la "
                 + "música se pide con la calidad elegida. El ahorro real depende de que tu servidor pueda reducir la calidad.", 14, MUTED));
         saver.setOnCheckedChangeListener((button, checked) -> {
             dataUsage.setEnabled(checked);
             updateArtworkPolicy();
-            quality.setVisibility(checked ? View.VISIBLE : View.GONE);
+            quality.setVisibility(checked || system ? View.VISIBLE : View.GONE);
         });
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);

@@ -384,7 +384,7 @@ public final class PlaybackService extends MediaSessionService implements Player
         if (destroyed) return;
         int state = player.getPlaybackState();
         boolean active = player.getPlayWhenReady() && (state == Player.STATE_READY || state == Player.STATE_BUFFERING);
-        watchPlaybackNetwork(active && dataUsage.enabled());
+        watchPlaybackNetwork(active && dataUsage.active());
         if (!watchingNetwork || !player.isCurrentMediaItemSeekable()) return;
 
         MediaItem current = player.getCurrentMediaItem();
