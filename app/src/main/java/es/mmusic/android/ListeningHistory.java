@@ -14,7 +14,7 @@ import java.util.Collections;
 import java.util.List;
 
 final class ListeningHistory {
-    private static final int FORMAT = 2;
+    private static final int FORMAT = 3;
     private static final int LIMIT = 50;
     private static final int FIELD_LIMIT = 512;
     private final Path directory;
@@ -34,7 +34,8 @@ final class ListeningHistory {
                 String id = readField(input);
                 if (id.isEmpty()) throw new IOException("Invalid track ID");
                 tracks.add(new QueueStore.Track(id, readField(input), readField(input), readField(input), readField(input),
-                        format >= 2 ? readField(input) : "", format >= 2 ? readField(input) : ""));
+                        format >= 2 ? readField(input) : "", format >= 2 ? readField(input) : "",
+                        format >= 3 ? Math.max(0, input.readInt()) : 0));
             }
             return tracks;
         } catch (NoSuchFileException absent) {
@@ -81,6 +82,7 @@ final class ListeningHistory {
                     writeField(output, track.cover());
                     writeField(output, track.albumId());
                     writeField(output, track.artistId());
+                    output.writeInt(track.seconds());
                 }
             }
             Files.move(pending, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

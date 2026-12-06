@@ -119,7 +119,7 @@ final class Navidrome {
         }
 
         Item(QueueStore.Track stored) {
-            this(Kind.SONG, stored, 0, 0, 0);
+            this(Kind.SONG, stored, 0, 0, stored.seconds());
             starred = false;
         }
 

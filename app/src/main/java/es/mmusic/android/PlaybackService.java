@@ -351,7 +351,7 @@ public final class PlaybackService extends MediaSessionService implements Player
         }
         MediaItem track = MusicTrack.playableItem(account, id, args.getString("title", ""),
                 args.getString("artist", ""), args.getString("album", ""), args.getString("cover", ""),
-                args.getString("albumId", ""), args.getString("artistId", ""));
+                args.getString("albumId", ""), args.getString("artistId", ""), Math.max(0, args.getInt("seconds")));
         int count = player.getMediaItemCount();
         int after = args.getBoolean("next") && count > 0 ? player.getCurrentMediaItemIndex() : C.INDEX_UNSET;
         int insertion = after == C.INDEX_UNSET ? count : after + 1;
@@ -521,7 +521,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                         if (!restoreAllowed) return;
                         items.add(MusicTrack.playableItem(account.identity, track.id(),
                                 track.title(), track.artist(), track.album(), track.cover(), track.albumId(),
-                                track.artistId()));
+                                track.artistId(), track.seconds()));
                     }
                     handler.post(() -> {
                         if (Objects.equals(connectionRevision, store.revision())) restoreQueue(saved, items);

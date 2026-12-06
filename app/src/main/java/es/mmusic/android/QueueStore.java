@@ -22,13 +22,19 @@ final class QueueStore {
         return value.substring(0, end);
     }
 
-    private static final int QUEUE_FORMAT = 4;
+    private static final int QUEUE_FORMAT = 5;
     private static final int CURSOR_FORMAT = 2;
     static final int MAX_TRACKS = 100_000;
     private final Path queueFile;
     private final Path cursorFile;
 
-    record Track(String id, String title, String artist, String album, String cover, String albumId, String artistId) {}
+    /** {@code seconds} is the song's length, 0 when unknown (queues and histories saved before it was kept). */
+    record Track(String id, String title, String artist, String album, String cover, String albumId, String artistId,
+                 int seconds) {
+        Track(String id, String title, String artist, String album, String cover, String albumId, String artistId) {
+            this(id, title, artist, album, cover, albumId, artistId, 0);
+        }
+    }
 
     record Cursor(String revision, int index, long position, boolean shuffled, boolean ended,
                   long listened, long startedAt, boolean reported, int repeatMode) {}
@@ -65,7 +71,7 @@ final class QueueStore {
                 if (id.isEmpty()) throw new IOException("Invalid track");
                 tracks.add(new Track(id, input.readUTF(), input.readUTF(), input.readUTF(),
                         format >= 2 ? input.readUTF() : "", format >= 4 ? input.readUTF() : "",
-                        format >= 4 ? input.readUTF() : ""));
+                        format >= 4 ? input.readUTF() : "", format >= 5 ? Math.max(0, input.readInt()) : 0));
             }
             int[] shuffleOrder = new int[size];
             boolean[] seen = new boolean[size];
@@ -118,6 +124,7 @@ final class QueueStore {
                 output.writeUTF(track.cover);
                 output.writeUTF(track.albumId);
                 output.writeUTF(track.artistId);
+                output.writeInt(track.seconds);
             }
             for (int index : queue.shuffleOrder) output.writeInt(index);
         });

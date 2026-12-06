@@ -35,12 +35,24 @@ public final class MMusicListeningHistorySmoke {
                 }
             }
             QueueStore.Track legacy = history.load(account).get(0);
-            require(legacy.id().equals("anterior") && legacy.albumId().isEmpty() && legacy.artistId().isEmpty(),
+            require(legacy.id().equals("anterior") && legacy.albumId().isEmpty() && legacy.artistId().isEmpty()
+                    && legacy.seconds() == 0,
                     "legacy history still loads");
             history.record(account, track(9));
             require(history.load(account).equals(List.of(track(9), legacy)), "keeps legacy tracks after recording");
             Navidrome.Item item = new Navidrome.Item(history.load(account).get(0));
-            require(item.albumId.equals("álbum") && item.artistId.equals("artista"), "restores links in the catalog");
+            require(item.albumId.equals("álbum") && item.artistId.equals("artista") && item.seconds == 189,
+                    "restores links and length in the catalog");
+            try (DataOutputStream old = new DataOutputStream(Files.newOutputStream(file))) {
+                old.writeInt(2);
+                old.writeInt(1);
+                for (String field : List.of("previa", "Canción previa", "Artista", "Álbum", "", "álbum", "artista")) {
+                    old.writeUTF(field);
+                }
+            }
+            QueueStore.Track before = history.load(account).get(0);
+            require(before.id().equals("previa") && before.artistId().equals("artista") && before.seconds() == 0,
+                    "history saved before song lengths still loads");
             Files.writeString(file, "broken");
             try {
                 history.load(account);
@@ -61,7 +73,8 @@ public final class MMusicListeningHistorySmoke {
     }
 
     private static QueueStore.Track track(int index) {
-        return new QueueStore.Track("pista-" + index, "Canción " + index, "Björk", "Álbum", "portada", "álbum", "artista");
+        return new QueueStore.Track("pista-" + index, "Canción " + index, "Björk", "Álbum", "portada", "álbum", "artista",
+                180 + index);
     }
 
     private static void require(boolean valid, String label) {

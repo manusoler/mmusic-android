@@ -2186,7 +2186,7 @@ public final class MainActivity extends Activity {
         for (Navidrome.Item track : tracks) {
             if (Thread.currentThread().isInterrupted()) return null;
             items.add(MusicTrack.item(account.identity, track.id, track.name, track.artist, track.album,
-                    track.cover, track.albumId, track.artistId));
+                    track.cover, track.albumId, track.artistId, track.seconds));
         }
         return items;
     }
@@ -3182,8 +3182,8 @@ public final class MainActivity extends Activity {
             @Override public void onStartTrackingTouch(SeekBar bar) { dragging = true; }
 
             @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
-                if (!fromUser || controller == null || controller.getDuration() <= 0) return;
-                long duration = controller.getDuration();
+                long duration = knownDuration();
+                if (!fromUser || duration <= 0) return;
                 long position = duration * value / 1_000;
                 if (dragging) {
                     showTimes(position, duration);
@@ -3194,8 +3194,9 @@ public final class MainActivity extends Activity {
 
             @Override public void onStopTrackingTouch(SeekBar bar) {
                 dragging = false;
-                if (controller != null && controller.getDuration() > 0) {
-                    controller.seekTo(controller.getDuration() * bar.getProgress() / 1_000);
+                long duration = knownDuration();
+                if (duration > 0) {
+                    controller.seekTo(duration * bar.getProgress() / 1_000);
                 }
             }
         });
@@ -3699,7 +3700,9 @@ public final class MainActivity extends Activity {
         });
         seekPanel.setVisibility(expanded ? View.VISIBLE : View.GONE);
         updateSleepTimer();
-        seek.setEnabled(controller.isCurrentMediaItemSeekable() && controller.getDuration() > 0);
+        // A queue reopened from disk is not loaded yet, but its saved length is enough to choose where to start.
+        boolean loaded = controller.getPlaybackState() != Player.STATE_IDLE;
+        seek.setEnabled(knownDuration() > 0 && (controller.isCurrentMediaItemSeekable() || !loaded));
         updateProgress();
     }
 
@@ -4061,7 +4064,7 @@ public final class MainActivity extends Activity {
     private void updateProgress() {
         if (!started || !expanded || controller == null || playerPanel == null
                 || controller.getCurrentMediaItem() == null) return;
-        long duration = controller.getDuration();
+        long duration = knownDuration();
         long position = controller.getCurrentPosition();
         if (lyricsRows != null && trackDialog != null && trackDialog.isShowing()) lyricsRows.sync(position);
         if (!dragging) {
@@ -4069,6 +4072,15 @@ public final class MainActivity extends Activity {
             showTimes(position, duration);
         }
         if (controller.isPlaying()) main.postDelayed(progress, 1_000);
+    }
+
+    /** The player's duration once the song is loaded, otherwise the length saved with it; 0 when unknown. */
+    private long knownDuration() {
+        if (controller == null) return 0;
+        long loaded = controller.getDuration();
+        if (loaded > 0) return loaded;
+        MediaItem current = controller.getCurrentMediaItem();
+        return current == null ? 0 : MusicTrack.seconds(current.mediaMetadata) * 1_000L;
     }
 
     private void showTimes(long position, long duration) {

@@ -20,6 +20,7 @@ final class QueueCommand {
         args.putString("cover", track.cover);
         args.putString("albumId", track.albumId);
         args.putString("artistId", track.artistId);
+        args.putInt("seconds", track.seconds);
         args.putBoolean("next", next);
         return args;
     }

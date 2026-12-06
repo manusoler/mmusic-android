@@ -17,14 +17,15 @@ public final class MMusicQueueSmoke {
         require(!store.hasSavedQueue("account"), "no saved queue on first run");
 
         List<QueueStore.Track> tracks = List.of(
-                new QueueStore.Track("uno", "La canción", "Björk", "Álbum", "portada + única", "álbum-uno", "artist"),
+                new QueueStore.Track("uno", "La canción", "Björk", "Álbum", "portada + única", "álbum-uno", "artist", 241),
                 new QueueStore.Track("dos", "La segunda", "Björk", "Álbum", "", "", ""));
         QueueStore.Cursor first = new QueueStore.Cursor("v1", 0, 0, false, false, 0, 1, false, 0);
         store.save(new QueueStore.Queue("account", tracks, new int[] {1, 0}, first));
         QueueStore.Cursor resumed = new QueueStore.Cursor("v1", 1, 45_123, true, false, 40_123, 123, true, 1);
         store.saveCursor(resumed);
         QueueStore.Queue saved = store.load("account");
-        require(saved.tracks().equals(tracks), "full unicode queue");
+        require(saved.tracks().equals(tracks) && saved.tracks().get(0).seconds() == 241
+                && saved.tracks().get(1).seconds() == 0, "full unicode queue with song lengths");
         require(saved.cursor().equals(resumed), "seek, repeat and scrobble cursor state");
         require(Arrays.equals(saved.shuffleOrder(), new int[] {1, 0}), "shuffle order");
         List<QueueStore.Track> huge = List.of(new QueueStore.Track("enorme", "ñ".repeat(40_000), "x", "y", "", "", ""));
@@ -42,7 +43,7 @@ public final class MMusicQueueSmoke {
         require(store.load("account").cursor().equals(replaced), "ignores cursor from previous playlist");
         Files.writeString(directory.resolve("queue-position.bin"), "truncated");
         require(store.load("account").cursor().equals(replaced), "fallback after corrupted checkpoint");
-        for (int version = 1; version <= 3; version++) {
+        for (int version = 1; version <= 4; version++) {
             try (DataOutputStream old = new DataOutputStream(Files.newOutputStream(directory.resolve("queue.bin")))) {
                 old.writeInt(version);
                 old.writeUTF("account");
@@ -54,18 +55,23 @@ public final class MMusicQueueSmoke {
                 old.writeLong(0);
                 old.writeLong(1);
                 old.writeBoolean(false);
-                if (version == 3) old.writeInt(2);
+                if (version >= 3) old.writeInt(2);
                 old.writeInt(1);
                 for (String value : List.of("track", "Title", "Artist", "Album")) old.writeUTF(value);
                 if (version >= 2) old.writeUTF("cover");
+                if (version >= 4) {
+                    old.writeUTF("");
+                    old.writeUTF("");
+                }
                 old.writeInt(0);
             }
             QueueStore.Queue legacy = store.load("account");
             require(store.hasSavedQueue("account"), "startup detects legacy queue version " + version);
             QueueStore.Track legacyTrack = legacy.tracks().get(0);
-            require(legacy.cursor().position() == 321 && legacy.cursor().repeatMode() == (version == 3 ? 2 : 0)
+            require(legacy.cursor().position() == 321 && legacy.cursor().repeatMode() == (version >= 3 ? 2 : 0)
                     && legacyTrack.cover().equals(version >= 2 ? "cover" : "")
-                    && legacyTrack.albumId().isEmpty() && legacyTrack.artistId().isEmpty(),
+                    && legacyTrack.albumId().isEmpty() && legacyTrack.artistId().isEmpty()
+                    && legacyTrack.seconds() == 0,
                     "restores queues created before track links were stored");
         }
         try (DataOutputStream broken = new DataOutputStream(Files.newOutputStream(directory.resolve("queue.bin")))) {
