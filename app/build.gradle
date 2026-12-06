@@ -13,8 +13,11 @@ android {
         versionCode 1
         versionName '1.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+
+    androidResources {
         // The app is in Spanish only: drop the libraries' other translations, so the notification matches it.
-        resourceConfigurations += ['es']
+        localeFilters += ['es']
     }
 
     signingConfigs {
