@@ -55,6 +55,11 @@ android {
 
     testBuildType 'smoke'
 
+    buildFeatures {
+        // The artwork provider's authority follows the application id, which differs in the smoke variant.
+        buildConfig true
+    }
+
     packaging {
         resources {
             // The app is plain Java: Kotlin metadata and library version stamps would only add bytes to the APK.

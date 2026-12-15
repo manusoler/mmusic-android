@@ -11,7 +11,8 @@ final class MusicTrack {
     private static final String COVER_PARAMETER = "cover";
     private static final String ALBUM_PARAMETER = "album";
     private static final String ARTIST_PARAMETER = "artist";
-    static final String ARTWORK_SCHEME = "mmusic-artwork";
+    /** Covers are served to Android Auto, Bluetooth and the system's media controls by {@link ArtworkProvider}. */
+    static final String ARTWORK_AUTHORITY = BuildConfig.APPLICATION_ID + ".artwork";
 
     private MusicTrack() {}
 
@@ -36,7 +37,7 @@ final class MusicTrack {
         // Known before the song is loaded: the player shows it and can seek in a queue reopened from disk.
         if (seconds > 0) metadata.setDurationMs(seconds * 1_000L);
         if (!cover.isEmpty()) {
-            metadata.setArtworkUri(new Uri.Builder().scheme(ARTWORK_SCHEME).authority(account).appendPath(cover).build());
+            metadata.setArtworkUri(artworkUri(account, cover));
         }
         Uri uri = track.build();
         MediaItem.RequestMetadata request = new MediaItem.RequestMetadata.Builder().setMediaUri(uri).build();
@@ -52,6 +53,21 @@ final class MusicTrack {
             throw new IllegalArgumentException("Invalid media item");
         }
         return item.buildUpon().setUri(uri).build();
+    }
+
+    static Uri artworkUri(String account, String cover) {
+        return new Uri.Builder().scheme("content").authority(ARTWORK_AUTHORITY)
+                .appendPath(account).appendPath(cover).build();
+    }
+
+    /** The account and cover id of one of this app's artwork URIs, or null for any other URI. */
+    static String[] artwork(Uri uri) {
+        if (uri == null || !"content".equals(uri.getScheme()) || !ARTWORK_AUTHORITY.equals(uri.getAuthority())) {
+            return null;
+        }
+        java.util.List<String> path = uri.getPathSegments();
+        if (path.size() != 2 || path.get(0).isEmpty() || path.get(1).isEmpty()) return null;
+        return new String[] {path.get(0), path.get(1)};
     }
 
     static QueueStore.Track describe(MediaItem item) {

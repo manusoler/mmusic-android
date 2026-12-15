@@ -48,7 +48,7 @@ final class PlaybackArtwork implements BitmapLoader {
                 && metadata.artworkData.length <= ArtworkDownload.MAX_BYTES) {
             return decodeBitmap(metadata.artworkData);
         }
-        if (metadata.artworkUri != null && MusicTrack.ARTWORK_SCHEME.equals(metadata.artworkUri.getScheme())) {
+        if (MusicTrack.artwork(metadata.artworkUri) != null) {
             return loadBitmap(metadata.artworkUri);
         }
         // Clear any in-flight image when the next track has no usable artwork.
@@ -67,25 +67,22 @@ final class PlaybackArtwork implements BitmapLoader {
     }
 
     @Override public synchronized ListenableFuture<Bitmap> loadBitmap(Uri uri) {
-        if (worker.isShutdown() || !MusicTrack.ARTWORK_SCHEME.equals(uri.getScheme())
-                || uri.getAuthority() == null || uri.getLastPathSegment() == null) {
-            return Futures.immediateFuture(null);
-        }
+        String[] cover = MusicTrack.artwork(uri);
+        if (worker.isShutdown() || cover == null) return Futures.immediateFuture(null);
         if (uri.equals(source)) return artwork;
         cancelArtwork();
         source = uri;
         RequestCancellation scope = new RequestCancellation(disconnects);
         cancellation = scope;
-        artwork = ListenableFutureTask.create(() -> fetch(uri, scope));
+        artwork = ListenableFutureTask.create(() -> fetch(cover[0], cover[1], scope));
         worker.execute(artwork);
         return artwork;
     }
 
-    private Bitmap fetch(Uri uri, RequestCancellation scope) throws Exception {
+    private Bitmap fetch(String identity, String id, RequestCancellation scope) throws Exception {
         scope.check();
         Navidrome account = connection.load();
-        if (account == null || !account.identity.equals(uri.getAuthority())) return null;
-        String id = uri.getLastPathSegment();
+        if (account == null || !account.identity.equals(identity)) return null;
         for (int size : CACHE_SIZES) {
             scope.check();
             try {

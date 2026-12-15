@@ -32,12 +32,15 @@ import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.session.DefaultMediaNotificationProvider;
+import androidx.media3.session.LibraryResult;
+import androidx.media3.session.MediaConstants;
+import androidx.media3.session.MediaLibraryService;
 import androidx.media3.session.MediaSession;
-import androidx.media3.session.MediaSessionService;
 import androidx.media3.session.SessionCommand;
 import androidx.media3.session.SessionError;
 import androidx.media3.session.SessionResult;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.SettableFuture;
@@ -47,16 +50,19 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 @OptIn(markerClass = UnstableApi.class)
-public final class PlaybackService extends MediaSessionService implements Player.Listener {
+public final class PlaybackService extends MediaLibraryService implements Player.Listener {
     static final SessionCommand SET_SLEEP_TIMER = new SessionCommand("es.mmusic.android.SET_SLEEP_TIMER", Bundle.EMPTY);
     // Clears the player and deletes the server's local data, after any queue or history write still pending.
     static final SessionCommand FORGET_SERVER = new SessionCommand("es.mmusic.android.FORGET_SERVER", Bundle.EMPTY);
@@ -65,6 +71,9 @@ public final class PlaybackService extends MediaSessionService implements Player
     // Pause when the current song ends, instead of after a number of minutes.
     static final String TIMER_END_OF_TRACK = "timer_end_of_track";
     private static final long CHECKPOINT_MS = 60_000;
+    /** Android Auto and Android Automotive, which browse the library besides this app. */
+    private static final Set<String> CAR_BROWSERS = Set.of(
+            "com.google.android.projection.gearhead", "com.android.car.media", "com.android.car.carlauncher");
     private static final ExecutorService SNAPSHOTS = new ThreadPoolExecutor(
             0, 1, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
     // Both the activity and the service run on the main thread of the same process.
@@ -72,6 +81,10 @@ public final class PlaybackService extends MediaSessionService implements Player
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService reports = Executors.newSingleThreadExecutor();
+    // Library requests from the car wait on Navidrome, never on the main thread; two at a time keep a slow list
+    // from holding up the next screen.
+    private final ThreadPoolExecutor library = new ThreadPoolExecutor(
+            2, 2, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
     private final QueueWrites queueWrites = new QueueWrites(SNAPSHOTS);
     private final Runnable reportThreshold = this::checkReport;
     private final Runnable checkpoint = this::checkpoint;
@@ -108,7 +121,11 @@ public final class PlaybackService extends MediaSessionService implements Player
     private boolean restoring, destroyed, playlistDirty;
     private QueueStore.Cursor lastCursor;
     private ExoPlayer player;
-    private MediaSession session;
+    private MediaLibrarySession session;
+    private MediaLibraryTree tree;
+    // The last search from the car, so that its pages do not ask Navidrome again.
+    private String searchQuery;
+    private List<MediaItem> searchResults;
     private QueueStore.Track song;
     private String songAccount;
     private long songDuration;
@@ -139,6 +156,8 @@ public final class PlaybackService extends MediaSessionService implements Player
         Path localFiles = getNoBackupFilesDir().toPath();
         queueStore = new QueueStore(localFiles);
         listeningHistory = new ListeningHistory(localFiles);
+        tree = new MediaLibraryTree(store, getPackageName());
+        library.allowCoreThreadTimeOut(true);
         artwork = new PlaybackArtwork(new ArtworkDiskCache(getCacheDir().toPath().resolve("artwork")), store, dataUsage);
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                 .setUserAgent("MMusic/1.0")
@@ -184,17 +203,14 @@ public final class PlaybackService extends MediaSessionService implements Player
 
         Intent intent = new Intent(this, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE);
-        session = new MediaSession.Builder(this, player)
-                .setSessionActivity(open)
-                .setBitmapLoader(artwork)
-                .setCallback(new MediaSession.Callback() {
+        session = new MediaLibrarySession.Builder(this, player, new MediaLibrarySession.Callback() {
                     @Override public MediaSession.ConnectionResult onConnect(
                             MediaSession session, MediaSession.ControllerInfo controller) {
                         if (!isOwnController(controller)) {
-                            return MediaSession.Callback.super.onConnect(session, controller);
+                            return MediaLibrarySession.Callback.super.onConnect(session, controller);
                         }
                         return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                                .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                                .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
                                         .buildUpon().add(QueueCommand.INSERT).add(QueueCommand.MOVE)
                                         .add(SET_SLEEP_TIMER).add(FORGET_SERVER).build())
                                 .build();
@@ -206,7 +222,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                         boolean move = QueueCommand.MOVE.equals(command);
                         boolean forget = FORGET_SERVER.equals(command);
                         if (!move && !forget && !QueueCommand.INSERT.equals(command) && !SET_SLEEP_TIMER.equals(command)) {
-                            return MediaSession.Callback.super.onCustomCommand(session, controller, command, args);
+                            return MediaLibrarySession.Callback.super.onCustomCommand(session, controller, command, args);
                         }
                         if (!isOwnController(controller)) {
                             return Futures.immediateFuture(new SessionResult(SessionError.ERROR_PERMISSION_DENIED));
@@ -223,8 +239,14 @@ public final class PlaybackService extends MediaSessionService implements Player
 
                     @Override public ListenableFuture<List<MediaItem>> onAddMediaItems(
                             MediaSession session, MediaSession.ControllerInfo controller, List<MediaItem> items) {
-                        if (!isOwnController(controller)) {
-                            return Futures.immediateFailedFuture(new SecurityException());
+                        if (!isOwnController(controller) || fromTree(items)) {
+                            if (!mayBrowse(controller)) return Futures.immediateFailedFuture(new SecurityException());
+                            return fromLibrary(() -> {
+                                ArrayList<MediaItem> added = new ArrayList<>();
+                                for (MediaItem item : items) added.addAll(tree.add(item.mediaId));
+                                if (added.isEmpty()) throw new IOException("Nothing to add");
+                                return added;
+                            });
                         }
                         ArrayList<MediaItem> resolved = new ArrayList<>(items.size());
                         try {
@@ -235,10 +257,163 @@ public final class PlaybackService extends MediaSessionService implements Player
                         restoreAllowed = false;
                         return Futures.immediateFuture(resolved);
                     }
-                }).build();
+
+                    @Override public ListenableFuture<MediaSession.MediaItemsWithStartPosition> onSetMediaItems(
+                            MediaSession session, MediaSession.ControllerInfo controller, List<MediaItem> items,
+                            int startIndex, long startPositionMs) {
+                        if (isOwnController(controller) && !fromTree(items)) {
+                            return MediaLibrarySession.Callback.super.onSetMediaItems(
+                                    session, controller, items, startIndex, startPositionMs);
+                        }
+                        if (!mayBrowse(controller) || items.isEmpty()) {
+                            return Futures.immediateFailedFuture(new SecurityException());
+                        }
+                        // The car sends what was tapped, or a voice search: the queue is built here from Navidrome.
+                        MediaItem chosen = items.get(startIndex >= 0 && startIndex < items.size() ? startIndex : 0);
+                        String query = chosen.requestMetadata.searchQuery;
+                        return fromLibrary(() -> {
+                            MediaSession.MediaItemsWithStartPosition queue = chosen.mediaId.isEmpty() && query != null
+                                    ? tree.playSearch(query) : tree.play(chosen.mediaId);
+                            if (queue == null) throw new IOException("Nothing to play");
+                            return queue;
+                        });
+                    }
+
+                    @Override public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(
+                            MediaLibrarySession session, MediaSession.ControllerInfo controller,
+                            LibraryParams params) {
+                        if (!mayBrowse(controller)) {
+                            return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED));
+                        }
+                        // Recent songs for the system to offer after a restart are not kept by this app.
+                        if (params != null && params.isRecent) {
+                            return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_NOT_SUPPORTED));
+                        }
+                        Bundle style = new Bundle();
+                        style.putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE,
+                                MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM);
+                        style.putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE,
+                                MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM);
+                        LibraryParams rootParams = new LibraryParams.Builder().setExtras(style).build();
+                        return Futures.immediateFuture(LibraryResult.ofItem(tree.root(), rootParams));
+                    }
+
+                    @Override public ListenableFuture<LibraryResult<MediaItem>> onGetItem(
+                            MediaLibrarySession session, MediaSession.ControllerInfo controller, String mediaId) {
+                        if (!mayBrowse(controller)) {
+                            return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED));
+                        }
+                        MediaItem item = tree.staticItem(mediaId);
+                        return Futures.immediateFuture(item == null
+                                ? LibraryResult.ofError(SessionError.ERROR_NOT_SUPPORTED)
+                                : LibraryResult.ofItem(item, null));
+                    }
+
+                    @Override public ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> onGetChildren(
+                            MediaLibrarySession session, MediaSession.ControllerInfo controller, String parentId,
+                            int page, int pageSize, LibraryParams params) {
+                        return browse(controller, () -> LibraryResult.ofItemList(
+                                LibraryIds.page(tree.children(parentId), page, pageSize), null));
+                    }
+
+                    @Override public ListenableFuture<LibraryResult<Void>> onSearch(
+                            MediaLibrarySession session, MediaSession.ControllerInfo controller, String query,
+                            LibraryParams params) {
+                        return browse(controller, () -> {
+                            List<MediaItem> found = search(query);
+                            handler.post(() -> {
+                                if (!destroyed) session.notifySearchResultChanged(controller, query, found.size(), params);
+                            });
+                            return LibraryResult.ofVoid();
+                        });
+                    }
+
+                    @Override public ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> onGetSearchResult(
+                            MediaLibrarySession session, MediaSession.ControllerInfo controller, String query,
+                            int page, int pageSize, LibraryParams params) {
+                        return browse(controller, () -> LibraryResult.ofItemList(
+                                LibraryIds.page(search(query), page, pageSize), null));
+                    }
+                })
+                .setSessionActivity(open)
+                .setBitmapLoader(artwork)
+                .build();
         activeService = this;
         dataUsage.observeChanges(dataSettings);
         restoreQueue();
+    }
+
+    /** This app, the car screens, and controllers the user trusts with their media, such as Bluetooth. */
+    private boolean mayBrowse(MediaSession.ControllerInfo controller) {
+        return isOwnController(controller) || controller.isTrusted()
+                || CAR_BROWSERS.contains(controller.getPackageName());
+    }
+
+    /** Items that name a place in the library tree instead of carrying the app's own track URIs. */
+    private static boolean fromTree(List<MediaItem> items) {
+        for (MediaItem item : items) if (item.requestMetadata.mediaUri != null) return false;
+        return !items.isEmpty();
+    }
+
+    private synchronized List<MediaItem> search(String query) throws IOException {
+        // Keyed by the saved connection too, so results never outlive the server they came from.
+        String key = store.revision() + "\n" + query;
+        if (key.equals(searchQuery)) return searchResults;
+        List<MediaItem> found = tree.search(query);
+        searchQuery = key;
+        searchResults = found;
+        return found;
+    }
+
+    /** A library request answered off the main thread, and on it, as the session expects. */
+    private <V> ListenableFuture<LibraryResult<V>> browse(
+            MediaSession.ControllerInfo controller, Callable<LibraryResult<V>> work) {
+        if (!mayBrowse(controller)) {
+            return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED));
+        }
+        SettableFuture<LibraryResult<V>> result = SettableFuture.create();
+        try {
+            library.execute(() -> {
+                LibraryResult<V> answer;
+                try {
+                    answer = work.call();
+                } catch (MediaLibraryTree.NotConnected e) {
+                    answer = LibraryResult.ofError(new SessionError(SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED,
+                            "Abre MMusic en el móvil y conecta tu servidor de Navidrome."));
+                } catch (IllegalArgumentException e) {
+                    answer = LibraryResult.ofError(SessionError.ERROR_BAD_VALUE);
+                } catch (Exception e) {
+                    answer = LibraryResult.ofError(new SessionError(SessionError.ERROR_IO,
+                            "No se pudo conectar con Navidrome."));
+                }
+                LibraryResult<V> done = answer;
+                handler.post(() -> result.set(done));
+            });
+        } catch (RejectedExecutionException closing) {
+            result.set(LibraryResult.ofError(SessionError.ERROR_SESSION_DISCONNECTED));
+        }
+        return result;
+    }
+
+    /** Songs chosen in the car, read from Navidrome off the main thread and handed to the player on it. */
+    private <V> ListenableFuture<V> fromLibrary(Callable<V> work) {
+        SettableFuture<V> result = SettableFuture.create();
+        try {
+            library.execute(() -> {
+                try {
+                    V value = work.call();
+                    handler.post(() -> {
+                        restoreAllowed = false;
+                        result.set(value);
+                    });
+                } catch (Exception e) {
+                    handler.post(() -> result.setException(e));
+                }
+            });
+        } catch (RejectedExecutionException closing) {
+            result.setException(closing);
+        }
+        return result;
     }
 
     private ListenableFuture<SessionResult> forgetServer() {
@@ -442,7 +617,7 @@ public final class PlaybackService extends MediaSessionService implements Player
         watchingNetwork = watch;
     }
 
-    @Override public MediaSession onGetSession(MediaSession.ControllerInfo controllerInfo) {
+    @Override public MediaLibrarySession onGetSession(MediaSession.ControllerInfo controllerInfo) {
         return session;
     }
 
@@ -705,6 +880,7 @@ public final class PlaybackService extends MediaSessionService implements Player
         artwork.close();
         player.release();
         reports.shutdown();
+        library.shutdownNow();
         super.onDestroy();
     }
 
