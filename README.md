@@ -189,6 +189,7 @@ MMusic está escrita en Java, con vistas nativas y [Media3](https://developer.an
 | `app/src/main/res/` | Iconos vectoriales, estilos y la declaración para Android Auto. |
 | `app/src/androidTest/` | Pruebas de humo instrumentadas, con un servidor local de prueba. |
 | `tests/host/` | Pruebas de la lógica que se ejecutan en el ordenador, sin Android. |
+| `scripts/publicar.sh`, `scripts/firma.sha256` | Publicación de versiones desde el equipo y huella pública de la clave de firma. |
 | `tests/check-core.sh`, `tests/check-android.sh` | Lanzadores de las pruebas en el ordenador y de las mediciones en un dispositivo. |
 | `gradle/verification-metadata.xml` | Sumas SHA-256 de todas las dependencias. |
 | `.github/workflows/android-apk.yml` | Flujo manual que ejecuta las pruebas, compila la APK y la deja como artefacto. |
@@ -204,6 +205,21 @@ Instala JDK 17 o 21 y el SDK de Android con la plataforma 35 y Build Tools 35.0.
 En Windows usa `gradlew.bat :app:assemblePreview`. La primera compilación descarga Gradle y las dependencias. La APK queda en `app/build/outputs/apk/preview/app-preview.apk` y se puede instalar directamente o mediante `adb install -r app/build/outputs/apk/preview/app-preview.apk`. Es la que conviene usar a diario: está optimizada como la de tipo `release` y no es depurable, así que ni `adb` ni un volcado de memoria pueden leer los datos de la app ni la contraseña del servidor.
 
 Sin más ajustes se firma con la clave de depuración del equipo. Para firmarla siempre con la misma clave, y que cada APK nueva se instale como actualización de la anterior, indica tu almacén de claves en las variables de entorno `MMUSIC_KEYSTORE` (ruta), `MMUSIC_KEYSTORE_PASSWORD`, `MMUSIC_KEY_ALIAS` (por defecto `mmusic`) y `MMUSIC_KEY_PASSWORD` (por defecto, la del almacén). La clave nunca se guarda en el proyecto.
+
+### Publicar una versión
+
+`scripts/publicar.sh` publica desde tu equipo: ejecuta las pruebas, compila la APK `preview`, la firma con la clave del proyecto y crea la versión en la forja con la APK (`MMusic.apk`) y la lista de cambios, que sale de los mensajes de commit desde la etiqueta anterior.
+
+```sh
+scripts/publicar.sh clave     # una sola vez: crea la clave de firma en .firma/ y anota su huella
+scripts/publicar.sh ensayo    # prueba, compila y firma, sin etiquetar ni publicar
+scripts/publicar.sh v1.1      # etiqueta, sube y publica la versión 1.1
+```
+
+- La clave vive en `.firma/`, que git ignora. **Guarda una copia en un sitio seguro y no la subas a ningún sitio**: sin ella no se pueden publicar actualizaciones de las instalaciones existentes. Su huella pública está en `scripts/firma.sha256`, y el script se niega a publicar una APK firmada con otra clave.
+- Antes de publicar, sube `versionCode` y `versionName` en `app/build.gradle` y haz commit: la etiqueta debe coincidir con `versionName`.
+- Hace falta un token de la forja con permiso de escritura sobre el repositorio, en la variable `FORJA_TOKEN` o en el fichero `~/.config/publicar/forja-token`.
+- Con `ESPEJO_GITHUB_REPO` (`usuario/repositorio`) y `ESPEJO_GITHUB_TOKEN`, la misma versión se repite en GitHub.
 
 `./gradlew :app:assembleDebug` genera una APK depurable solo para desarrollo, en `app/build/outputs/apk/debug/app-debug.apk`.
 
