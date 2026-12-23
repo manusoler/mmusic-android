@@ -236,3 +236,7 @@ Al pasar MMusic a segundo plano, la biblioteca cancela las consultas en curso. A
 Al abrir la biblioteca, MMusic solo conecta con Media3 si hay una cola activa o guardada. Si la cola está vacía, prepara el reproductor cuando le pides reproducir o encolar una canción. MMusic prepara los metadatos de las colas de más de 64 canciones en un hilo de trabajo. Media3 gestiona la reproducción en segundo plano y prepara el audio con un búfer ajustado para música. La aplicación transmite las canciones desde el servidor y no mantiene copias locales del audio. La barra de progreso solo se actualiza periódicamente cuando el reproductor expandido está visible y el audio está sonando.
 
 Mientras el disco está ocupado, MMusic sustituye las escrituras pendientes de la cola y la posición por las más recientes. Guarda la cola antes de guardar su posición para poder recuperar ambas juntas.
+
+## Licencia
+
+MMusic se distribuye bajo la licencia **MIT**: consulta [LICENSE](LICENSE).
